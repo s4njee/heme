@@ -1,15 +1,12 @@
 import type { App } from './app';
 import { expect, test } from './app';
 
-/** Longer than the camera takes to move. */
-const SETTLED = 700;
-
 /** One heme, large and in the middle, so that there is something to hit. */
 async function showHeme(app: App): Promise<{ x: number; y: number }> {
   await app.open();
   await app.run('as spheres, resn HEM and chain A; hide cartoon; center name FE and chain A');
   await app.run('zoom name FE and chain A, 6');
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   const box = (await app.canvas.boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
@@ -22,7 +19,7 @@ test('a click selects, Shift adds and takes away, and empty space clears', async
   const { x, y } = await showHeme(app);
   await app.run('hide everything; show spheres, chain A and resi 87');
   await app.run('zoom chain A and resi 87');
-  await page.waitForTimeout(SETTLED);
+  await app.settled();
   await page.mouse.click(x, y);
   await expect(app.log).toContainText('select sele, 4hhb and chain A and resi 87');
   await expect(app.log).toContainText('sele: 10 atoms, 1 residue, 1 chain');
@@ -60,6 +57,7 @@ test('the granularity decides what a click selects', async ({ app, page }) => {
 test('a double click centres, without zooming', async ({ app, page }) => {
   await app.open();
   await app.run('as spheres, all');
+  await app.settled();
   const box = (await app.canvas.boundingBox())!;
   await page.mouse.dblclick(box.x + box.width / 2 - 100, box.y + box.height / 2);
   await expect(app.log).toContainText(/center 4hhb and chain \w and resi \d+/);
@@ -85,30 +83,30 @@ test('the right mouse button opens a menu for what is under it', async ({ app, p
 test('the scene can be turned, cut open and looked at in another way', async ({ app }) => {
   await app.open();
   await app.run('orient; turn y, 90');
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('hemoglobin-turned.png');
   await app.run('as spheres; clip near, -30');
   await expect(app.canvas).toHaveScreenshot('hemoglobin-cut.png');
   await app.run('show cell; reset; set orthoscopic, on; bg_color white; set axes, on');
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('hemoglobin-unit-cell.png');
 });
 
 test('moves that follow each other add up', async ({ app }) => {
   await app.open();
   await app.run('orient');
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   await app.run('turn x, 90; turn y, 50; turn y, -50; move x, 9; move x, -9; turn x, -90');
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   const after = await app.canvas.screenshot();
   await app.run('orient');
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   expect(await app.canvas.screenshot()).toEqual(after);
 });
 
 test('keys turn and zoom, but not while typing', async ({ app, page }) => {
   await app.open();
-  await page.waitForTimeout(SETTLED);
+  await app.settled();
   await app.canvas.hover({ position: { x: 5, y: 5 } });
   await page.getByRole('application').focus();
   const picture = () => app.canvas.screenshot();
@@ -171,7 +169,7 @@ test('the view panel changes the scene through commands', async ({ app, page }) 
 
 test('dragging and scrolling follow the mouse mode', async ({ app, page }) => {
   await app.open();
-  await page.waitForTimeout(SETTLED);
+  await app.settled();
   await page.getByRole('button', { name: 'View options', exact: true }).click();
   const near = page.getByRole('slider', { name: 'Near plane' });
   const box = (await app.canvas.boundingBox())!;

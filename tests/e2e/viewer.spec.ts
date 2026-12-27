@@ -60,7 +60,7 @@ test('selects a binding site by distance', async ({ app }) => {
 test('pointing at the structure names the residue', async ({ app, page }) => {
   await app.open();
   await app.run('as spheres, resn HEM and chain A; zoom resn HEM and chain A');
-  await page.waitForTimeout(800); // the camera is still moving
+  await app.settled();
   const box = (await app.canvas.boundingBox())!;
   await expect(async () => {
     // Wander a little: the exact centre of a heme can be a gap between atoms.

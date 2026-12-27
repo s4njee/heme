@@ -1,13 +1,10 @@
 import type { App } from './app';
 import { expect, test } from './app';
 
-/** Longer than the camera takes to move. */
-const SETTLED = 700;
-
 /** Run a command on an entry, and compare the picture. */
 async function look(app: App, command: string, screenshot: string): Promise<void> {
   await app.run(command);
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   // The graphics driver can take most of a second for a style's shaders, and the picture stays as it
   // was until then.
   await expect(() =>
@@ -166,7 +163,7 @@ test('alternate locations are flagged, and one can be chosen', async ({ app, pag
   // One atom in its second place, large enough to point at.
   await app.run('select one, chain B and resi 21 and name CG and alt B; deselect; hide everything');
   await app.run('show spheres, one; center one; zoom one, 3');
-  await page.waitForTimeout(SETTLED);
+  await app.settled();
   const box = (await app.canvas.boundingBox())!;
   await expect(async () => {
     await page.mouse.move(box.x + box.width / 2 + Math.random() * 10, box.y + box.height / 2);

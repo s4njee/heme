@@ -3,13 +3,10 @@ import type { Locator } from '@playwright/test';
 import type { App } from './app';
 import { expect, test } from './app';
 
-/** Longer than the camera takes to move. */
-const SETTLED = 700;
-
 /** Run a command, and compare the picture: more closely than usual, as this is about colour. */
 async function look(app: App, command: string, screenshot: string): Promise<void> {
   await app.run(command);
-  await app.page.waitForTimeout(SETTLED);
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot(`${screenshot}.png`, { threshold: 0.1 });
 }
 
@@ -101,7 +98,7 @@ test('the menu colours the selection, or everything that is on', async ({ app, p
 test('saves a picture with its legend, on white, as it is on screen', async ({ app, page }) => {
   await app.open();
   await app.run('color by entity; clip slab, 12');
-  await page.waitForTimeout(SETTLED);
+  await app.settled();
   const save = async (command: string) => {
     const [download] = await Promise.all([page.waitForEvent('download'), app.run(command)]);
     return { name: download.suggestedFilename(), data: await readFile(await download.path()) };
@@ -115,6 +112,6 @@ test('saves a picture with its legend, on white, as it is on screen', async ({ a
   expect(explained.data.equals(plain.data)).toBe(false);
   // What the picture shows is what a white view shows.
   await app.run('bg_color white');
-  await page.waitForTimeout(SETTLED);
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('clipped-on-white.png');
 });

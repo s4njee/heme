@@ -53,7 +53,7 @@ test('chains and ligands are turned off and on by themselves', async ({ app }) =
   await count(app, 'visible and chain B', '1,167');
 });
 
-test('parts become objects that look the same but are on their own', async ({ app, page }) => {
+test('parts become objects that look the same but are on their own', async ({ app }) => {
   await app.open();
   await app.run('color red, chain A and resn HEM; show surface, chain D and polymer');
   await app.run('extract heme, chain A and resn HEM; create d, chain D and polymer');
@@ -62,7 +62,7 @@ test('parts become objects that look the same but are on their own', async ({ ap
   await app.run('color yellow, d');
   await app.run('hide everything, 4hhb; label heme, resn+" "+resi; label d, chain');
   await app.run('zoom heme or d');
-  await page.waitForTimeout(600); // the camera is still moving
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('objects-from-parts.png');
 
   await app.run('create nothing, 4hhb or d');

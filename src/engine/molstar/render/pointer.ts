@@ -1,6 +1,7 @@
 import type { Canvas3D } from 'molstar/lib/mol-canvas3d/canvas3d';
+import type { Loci } from 'molstar/lib/mol-model/loci';
 import { ButtonsType } from 'molstar/lib/mol-util/input/input-observer';
-import type { Pick } from '../../types';
+import type { Pick as AppPick } from '../../types';
 
 export type ClickEvent = Canvas3D.ClickEvent;
 
@@ -15,7 +16,7 @@ export function toPick(
   event: ClickEvent,
   before: ClickEvent | null,
   host: DOMRect,
-): Omit<Pick, 'atom' | 'selected'> {
+): Omit<AppPick, 'atom' | 'selected'> {
   const { button, modifiers, page } = event;
   const [x = 0, y = 0] = page ?? [];
   const now = performance.now();
@@ -33,3 +34,30 @@ export function toPick(
     y: host.top + y,
   };
 }
+
+/**
+ * Mol* gives up on a reading after five looks and one frame, whichever takes longer. These are
+ * beyond both. Time alone won't do: on a busy graphics card, one look can take over a second.
+ */
+const LOOKS = 10;
+const GIVE_UP_MS = 100;
+
+/**
+ * What is really under a click that seemed to hit nothing.
+ *
+ * Moving the pointer makes Mol* read what is under it in the background. A click before that has
+ * finished finds nothing, which is common on a slow computer. Asking until Mol* has an answer, or
+ * gives up on that reading, makes the next look a true one.
+ */
+export function lookAgain(
+  canvas: Picking,
+  page: NonNullable<ClickEvent['page']>,
+  now: () => number = () => performance.now(),
+): Loci {
+  const reading = canvas.asyncIdentify(page);
+  const end = now() + GIVE_UP_MS;
+  for (let i = 0; i < LOOKS || now() < end; i++) if (reading?.tryGet() !== 'pending') break;
+  return canvas.getLoci(canvas.identify(page)?.id).loci;
+}
+
+type Picking = Pick<Canvas3D, 'asyncIdentify' | 'identify' | 'getLoci'>;

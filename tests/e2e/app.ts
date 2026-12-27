@@ -39,6 +39,33 @@ async function serveFixtures(page: Page): Promise<void> {
   });
 }
 
+/**
+ * Count what the 3D view does with the graphics card: drawing, and waiting for shaders. A fixed
+ * wait won't do, because without a GPU the first picture can take seconds.
+ */
+function countDrawing(): void {
+  const COMPLETION_STATUS = 0x91b1;
+  const counter = globalThis as unknown as { drawing: number };
+  counter.drawing = 0;
+  const gl = WebGL2RenderingContext.prototype;
+  for (const name of ['drawArraysInstanced', 'drawElementsInstanced', 'drawArrays'] as const) {
+    const original = gl[name] as (...args: unknown[]) => void;
+    (gl as unknown as Record<string, unknown>)[name] = function (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      counter.drawing++;
+      original.apply(this, args);
+    };
+  }
+  const ask = gl.getProgramParameter;
+  gl.getProgramParameter = function (program, name) {
+    const answer: unknown = ask.call(this, program, name);
+    if (name === COMPLETION_STATUS && !answer) counter.drawing++;
+    return answer;
+  };
+}
+
 export const test = base.extend<{ app: App; sequence: boolean; walkthrough: boolean }>({
   /** Whether to start with the sequences on screen. They make the 3D view smaller. */
   sequence: [false, { option: true }],
@@ -54,6 +81,7 @@ export const test = base.extend<{ app: App; sequence: boolean; walkthrough: bool
       },
       { shown: sequence, walk: walkthrough },
     );
+    await page.addInitScript(countDrawing);
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('console', (message) => {
@@ -100,6 +128,18 @@ export class App {
   async idle(): Promise<void> {
     await expect(this.view).toHaveAttribute('aria-busy', 'false', {
       timeout: process.env.CI ? 90_000 : 20_000,
+    });
+  }
+
+  /** Wait until the 3D view has been drawn and the camera has arrived. */
+  async settled(): Promise<void> {
+    await this.page.evaluate(async () => {
+      const counter = globalThis as unknown as { drawing: number };
+      for (let quiet = 0, last = -1; quiet < 15; quiet++) {
+        if (counter.drawing !== last) quiet = 0;
+        last = counter.drawing;
+        await new Promise(requestAnimationFrame);
+      }
     });
   }
 

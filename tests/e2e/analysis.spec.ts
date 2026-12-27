@@ -30,7 +30,7 @@ test('a click on a ligand looks at it, and Escape goes back', async ({ app, page
   await app.open();
   await app.run('hide everything; show sticks, resn HEM and chain A');
   await app.run('zoom resn HEM and chain A and name FE, 6');
-  await page.waitForTimeout(450);
+  await app.settled();
   const { x, y, width, height } = (await app.canvas.boundingBox())!;
   await page.mouse.click(x + width / 2, y + height / 2);
   await expect(app.log).toContainText('focus 4hhb and chain A and resi 142');
@@ -183,6 +183,6 @@ test('a close-up dims the rest', async ({ app, page }) => {
   await app.open();
   await app.run('focus resn HEM and chain A');
   await page.mouse.move(5, 5);
-  await page.waitForTimeout(600);
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('close-up.png');
 });

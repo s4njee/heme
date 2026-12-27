@@ -23,7 +23,13 @@ const date = (iso: string) => {
   const when = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(when.getTime())
     ? iso
-    : when.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
+    : when.toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        // Without this, it is the day before anywhere west of Greenwich.
+        timeZone: 'UTC',
+      });
 };
 
 const POLYMERS: readonly EntitySummary['kind'][] = ['protein', 'dna', 'rna', 'carbohydrate'];

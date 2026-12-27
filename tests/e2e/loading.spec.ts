@@ -189,7 +189,7 @@ test('builds biological assemblies', async ({ app, page }) => {
   await expect(app.log).toContainText('set assembly, 3, 4ins');
   await expect(menu).toHaveValue('3');
   await expect(app.view).toContainText('thought to work in the cell: 12 chains');
-  await page.waitForTimeout(600); // the camera is still moving
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('insulin-hexamer.png', { mask: [app.options] });
   await menu.selectOption('off');
   await expect(app.objects).toContainText('4 chains');

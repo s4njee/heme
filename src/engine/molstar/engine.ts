@@ -119,7 +119,7 @@ import { LIFT, SIZE } from './render/labels';
 import { LETTERS, LIFT as VALUE_LIFT, MeasurementShape } from './render/measurements';
 import { ObjectView } from './render/object-view';
 import { createPlugin } from './render/plugin';
-import { toPick } from './render/pointer';
+import { lookAgain, toPick } from './render/pointer';
 import { DensityShape } from './render/density';
 import { compute } from './render/surface/client';
 import { describeBalls, relativeArea } from './structure/accessibility';
@@ -3212,9 +3212,11 @@ export class MolstarEngine implements Engine {
   }
 
   private click(event: ClickEvent, host: HTMLElement): void {
-    const found = this.atomsAt(event.current.loci);
+    let { loci } = event.current;
+    if (isEmptyLoci(loci) && event.page) loci = lookAgain(this.canvas(), event.page);
+    const found = this.atomsAt(loci);
     // The axes and the unit cell can be hit as well, and mean nothing.
-    if (!found && !isEmptyLoci(event.current.loci)) return;
+    if (!found && !isEmptyLoci(loci)) return;
     const atom = found && this.describe(found);
     const selected = found !== null && this.named.isActive(found.object.name, found.atoms);
     const pick = toPick(event, this.lastClick, host.getBoundingClientRect());

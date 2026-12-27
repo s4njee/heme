@@ -50,7 +50,7 @@ test('shows the density around a ligand, and says whether it supports it', async
   await expect(map).toContainText('above 1σ');
   await app.run('isolevel density, 3; orient resn ZN and chain B, 2');
   await expect(map.getByRole('slider')).toHaveValue('3');
-  await page.waitForTimeout(600); // the camera is still moving
+  await app.settled();
   // Only the mesh, since the zinc itself would hide it.
   await expect(app.canvas).toHaveScreenshot('density-zinc.png', {
     mask: [app.options],
@@ -86,7 +86,7 @@ test('colours each copy of an assembly by itself', async ({ app, page }) => {
   await page.getByRole('button', { name: 'Colour each of the 3 copies' }).click();
   await app.idle();
   await app.run('color red, copy 2');
-  await page.waitForTimeout(600); // the camera is still moving
+  await app.settled();
   await expect(app.canvas).toHaveScreenshot('insulin-copies.png', { mask: [app.options] });
   await page.getByRole('button', { name: 'Expand 4ins' }).click();
   await expect(page.getByRole('button', { name: 'Select copy 3 of 4ins' })).toBeVisible();

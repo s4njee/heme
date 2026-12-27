@@ -52,7 +52,7 @@ test('the structure panel says what the entry is and what can be trusted in it',
   await expect(learn).toContainText('deoxyhaemoglobin');
   await expect(learn).toContainText('X-ray');
   await expect(learn).toContainText('1.74 Å');
-  await expect(learn).toContainText('6 March 1984');
+  await expect(learn).toContainText('7 March 1984');
   await expect(learn).toContainText('Homo sapiens');
   // Entities, with the ligand's full chemical name.
   await expect(learn).toContainText('Hemoglobin subunit alpha');

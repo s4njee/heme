@@ -47,7 +47,7 @@ test('hovering and selecting in 3D show in the sequence', async ({ app, page }) 
 
   // Bring one residue to the middle of the view, and point at it.
   await app.run('hide everything; show spheres, chain D and resi 120; zoom chain D and resi 120');
-  await page.waitForTimeout(600); // the camera is still moving
+  await app.settled();
   await app.canvas.hover();
   await expect(app.status).toContainText('chain D › LYS 120');
   await expect(chain(app, 'D').locator('.sequence-hover')).toHaveCount(1);

@@ -16,7 +16,7 @@ async function middle(app: App): Promise<[number, number]> {
 async function clickOn(app: App, selection: string, button: 'left' | 'right' = 'left') {
   await app.run(`center ${selection}`);
   // Two quick clicks would be a double click.
-  await app.page.waitForTimeout(450);
+  await app.settled();
   await app.page.mouse.click(...(await middle(app)), { button });
 }
 
@@ -129,7 +129,7 @@ test('labels follow the pointer, and undo brings them back', async ({ app, page 
   await page.getByRole('button', { name: 'View options', exact: true }).click();
   await app.run('center chain A and resi 87 and name CA');
   // The label is in the middle once the camera has arrived.
-  await page.waitForTimeout(600);
+  await app.settled();
 
   const [x, y] = await middle(app);
   await page.mouse.move(x, y);
