@@ -10,6 +10,7 @@
 [![SolidJS](https://img.shields.io/badge/SolidJS-2-2c4f7c?logo=solid&logoColor=white)](https://www.solidjs.com)
 [![Mol\*](https://img.shields.io/badge/Mol*-5.14-4a9ff0)](https://molstar.org)
 [![Node](https://img.shields.io/badge/Node-%E2%89%A5%2022.12-5fa04e?logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-8a8a8a)](LICENSE)
 
 [Try it](https://heme-3mu.pages.dev) · [User guide](docs/guide.md) · [Commands](docs/commands.md) · [Selections](docs/selections.md) · [Plan](plan.md)
 
@@ -96,4 +97,8 @@ src/
 
 Heme draws with [Mol\*](https://molstar.org) and reads structures and maps from [RCSB PDB](https://www.rcsb.org), [PDBe and EMDB](https://www.ebi.ac.uk), [AlphaFold DB](https://alphafold.ebi.ac.uk) and [UniProt](https://www.uniprot.org). If you publish a figure, cite the structure and Mol\*: `cite` in Heme writes both.
 
-The interface uses the Inter and Open Mono typefaces under the SIL Open Font License. PyMOL is a trademark of Schrödinger, LLC; Heme is an independent project and is not affiliated with it.
+PyMOL is a trademark of Schrödinger, LLC; Heme is an independent project and is not affiliated with it.
+
+## Licence
+
+[MIT](LICENSE). The Inter and Open Mono typefaces that come with it are under the SIL Open Font License, in [public/licenses](public/licenses).

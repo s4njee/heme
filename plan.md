@@ -439,7 +439,7 @@ Priorities used below: **P0** required for the milestone, **P1** expected in v1,
 ## 7. Open questions
 
 1. **Audience for v1:** one student's own use, a specific course, or a public tool? This sets how much of Epic 13's instructor tooling (tours, worksheets) is in v1.
-2. **Hosting and licence:** open source? Mol\* is MIT, so either works.
+2. **Hosting and licence:** settled. The source is public under the MIT licence, and the site is on Cloudflare Pages.
 3. **Name:** keep "Heme"?
 4. **PyMOL session import (E12-S15):** how important is opening existing `.pse` files from a lab?
 5. **Design-system upkeep:** `design-system/` is a snapshot. If xxplorer's look changes, should heme follow (re-copy and regenerate `heme/tokens.css`) or stay frozen?
