@@ -72,6 +72,20 @@ test('pointing at the structure names the residue', async ({ app, page }) => {
   }).toPass({ timeout: process.env.CI ? 120_000 : 20_000 });
 });
 
+test('a slow graphics card still names what the pointer rests on', async ({ app, page }) => {
+  // Mol* asks whether the card has finished reading. On a slow one, it gives up before it has.
+  await page.addInitScript(() => {
+    WebGL2RenderingContext.prototype.clientWaitSync = () => WebGL2RenderingContext.TIMEOUT_EXPIRED;
+  });
+  await app.open();
+  await app.run('hide everything; show spheres, chain D and resi 120; zoom chain D and resi 120');
+  await app.settled();
+  await app.canvas.hover();
+  await expect(app.status).toContainText('chain D › LYS 120');
+  await page.mouse.move(100, 700);
+  await expect(app.status).not.toContainText('LYS 120');
+});
+
 test('objects can be turned off, on and deleted', async ({ app, page }) => {
   await app.open();
   const row = app.objects.getByRole('button', { name: /^4hhb/ });

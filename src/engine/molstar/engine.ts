@@ -9,7 +9,7 @@ import {
 } from 'molstar/lib/mol-model/structure';
 import { OrderedSet, SortedArray } from 'molstar/lib/mol-data/int';
 import { BondType } from 'molstar/lib/mol-model/structure/model/types';
-import { EveryLoci, isEmptyLoci, type Loci } from 'molstar/lib/mol-model/loci';
+import { EmptyLoci, EveryLoci, isEmptyLoci, type Loci } from 'molstar/lib/mol-model/loci';
 import type { Camera } from 'molstar/lib/mol-canvas3d/camera';
 import type { ClickEvent } from './render/pointer';
 import type { PluginContext } from 'molstar/lib/mol-plugin/context';
@@ -119,7 +119,7 @@ import { LIFT, SIZE } from './render/labels';
 import { LETTERS, LIFT as VALUE_LIFT, MeasurementShape } from './render/measurements';
 import { ObjectView } from './render/object-view';
 import { createPlugin } from './render/plugin';
-import { lookAgain, toPick } from './render/pointer';
+import { lookAgain, Rest, toPick } from './render/pointer';
 import { DensityShape } from './render/density';
 import { compute } from './render/surface/client';
 import { describeBalls, relativeArea } from './structure/accessibility';
@@ -475,13 +475,15 @@ export class MolstarEngine implements Engine {
     this.setHighlightColor();
 
     const { interaction } = plugin.behaviors;
-    const hover = interaction.hover.subscribe(({ current }) => {
-      const found = this.atomsAt(current.loci);
-      // The pointer has left for something else on the page, which has its own say.
-      if (!found && this.pointing) return;
-      this.pointing = false;
-      this.events.emit('hover', found && this.describe(found));
-      this.highlight(found);
+    const rest = new Rest(host, () => this.hover(EmptyLoci));
+    const hover = interaction.hover.subscribe(({ current, page }) => {
+      rest.cancel();
+      this.hover(current.loci);
+      if (!isEmptyLoci(current.loci) || !page) return;
+      rest.then(() => {
+        const loci = lookAgain(this.canvas(), page);
+        if (!isEmptyLoci(loci)) this.hover(loci);
+      });
     });
     const click = interaction.click.subscribe((event) => this.click(event, host));
     const lost = () => this.events.emit('context', 'lost');
@@ -491,6 +493,7 @@ export class MolstarEngine implements Engine {
     host.addEventListener('webglcontextrestored', restored, true);
     this.teardown.push(
       () => hover.unsubscribe(),
+      () => rest.dispose(),
       () => click.unsubscribe(),
       () => this.controls.dispose(),
       () => this.dragging?.dispose(),
@@ -3209,6 +3212,15 @@ export class MolstarEngine implements Engine {
     const info = this.describe(found);
     if (!info) return found.atoms;
     return this.match(expressionFor(info, granularity))[0]?.atoms ?? found.atoms;
+  }
+
+  private hover(loci: Loci): void {
+    const found = this.atomsAt(loci);
+    // The pointer has left for something else on the page, which has its own say.
+    if (!found && this.pointing) return;
+    this.pointing = false;
+    this.events.emit('hover', found && this.describe(found));
+    this.highlight(found);
   }
 
   private click(event: ClickEvent, host: HTMLElement): void {

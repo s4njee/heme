@@ -43,7 +43,7 @@ const LOOKS = 10;
 const GIVE_UP_MS = 100;
 
 /**
- * What is really under a click that seemed to hit nothing.
+ * What is really under a click or a resting pointer that seemed to hit nothing.
  *
  * Moving the pointer makes Mol* read what is under it in the background. A click before that has
  * finished finds nothing, which is common on a slow computer. Asking until Mol* has an answer, or
@@ -58,6 +58,56 @@ export function lookAgain(
   const end = now() + GIVE_UP_MS;
   for (let i = 0; i < LOOKS || now() < end; i++) if (reading?.tryGet() !== 'pending') break;
   return canvas.getLoci(canvas.identify(page)?.id).loci;
+}
+
+/** Long enough that a moving pointer doesn't count, short enough not to be noticed. */
+const REST_MS = 120;
+
+/**
+ * Does something once the pointer rests over the view.
+ *
+ * On a slow computer, Mol* gives up reading what is under the pointer, and doesn't try again until
+ * the pointer moves. Looking again takes a moment, so it has to wait until the pointer is still.
+ */
+export class Rest {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private last = '';
+
+  /** `left` is for when the pointer leaves: Mol* only says so when it found something itself. */
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly left: () => void,
+  ) {
+    host.addEventListener('pointermove', this.moved, true);
+    host.addEventListener('pointerdown', this.cancel, true);
+    host.addEventListener('pointerleave', this.leave);
+  }
+
+  then(act: () => void): void {
+    this.cancel();
+    this.timer = setTimeout(act, REST_MS);
+  }
+
+  readonly cancel = (): void => clearTimeout(this.timer);
+
+  dispose(): void {
+    this.cancel();
+    this.host.removeEventListener('pointermove', this.moved, true);
+    this.host.removeEventListener('pointerdown', this.cancel, true);
+    this.host.removeEventListener('pointerleave', this.leave);
+  }
+
+  private readonly leave = (): void => {
+    this.cancel();
+    this.left();
+  };
+
+  /** Browsers also report moves to the same place, for example when the page changes. */
+  private readonly moved = ({ clientX, clientY }: PointerEvent): void => {
+    const at = `${clientX} ${clientY}`;
+    if (at !== this.last) this.cancel();
+    this.last = at;
+  };
 }
 
 type Picking = Pick<Canvas3D, 'asyncIdentify' | 'identify' | 'getLoci'>;
