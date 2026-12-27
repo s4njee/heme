@@ -1,0 +1,6 @@
+dist
+design-system
+pnpm-lock.yaml
+test-results
+playwright-report
+*.md

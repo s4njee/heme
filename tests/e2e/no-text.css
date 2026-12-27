@@ -1,0 +1,9 @@
+/* Text looks different on every system, and this one lies over the canvas. */
+.color-legend {
+  visibility: hidden;
+}
+
+/* A button over the 3D view, with text of its own. */
+.reset-view {
+  visibility: hidden !important;
+}

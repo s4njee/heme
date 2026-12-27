@@ -1,0 +1,122 @@
+/*
+ * Heme theme — xxplorer "Dark" with the red background tint and the red accent.
+ *
+ * DERIVED FILE. Generated 2026-12-26 from tokens/palettes.css ([data-theme="mkit-dark"]) by
+ * applying what xxplorer applies at run time with `theme = "dark"`, `tint = "red"`,
+ * `accent = "#e5484d"`, `corners = "rounded"`:
+ *   - backgrounds: 45 % of their brightness, leaned toward hue 0 by at most 2/255
+ *     (tint_backgrounds / tinted in app/xx-ui/theme.rs)
+ *   - borders: same lean at full brightness (border-strong is left alone, as in the app)
+ *   - accent, accent-text, focus = the picked accent; accent-tint = accent at 10 %;
+ *     on-accent = black (Palette::with_accent / text_on in kit/blackbird/src/theme.rs)
+ * The second block holds what xx-ui's Palette::from_tokens adds for Dark ("panels" shape).
+ * If the kit changes, regenerate; don't hand-edit values here.
+ */
+
+@font-face { font-family: "Xcalibur Inter"; font-weight: 400; font-display: swap;
+  src: url("../kit/blackbird/assets/fonts/XcaliburInter-Regular.ttf") format("truetype"); }
+@font-face { font-family: "Xcalibur Inter"; font-weight: 500; font-display: swap;
+  src: url("../kit/blackbird/assets/fonts/XcaliburInter-Medium.ttf") format("truetype"); }
+@font-face { font-family: "Xcalibur Inter"; font-weight: 600; font-display: swap;
+  src: url("../kit/blackbird/assets/fonts/XcaliburInter-SemiBold.ttf") format("truetype"); }
+@font-face { font-family: "Xcalibur OpenMono"; font-weight: 400; font-display: swap;
+  src: url("../kit/blackbird/assets/fonts/XcaliburOpenMono-Regular.ttf") format("truetype"); }
+
+:root {
+  color-scheme: dark;
+
+  /* ── Kit tokens (mkit-dark, red tint, red accent) ── */
+  --bg-canvas: #040303;
+  --bg-app: #0c0909;
+  --bg-row-alt: #0e0b0b;
+  --bg-panel: #0c0909;
+  --bg-chrome: #040303;
+  --bg-elevated: #120f0f;
+  --bg-control: #120f0f;
+  --bg-control-active: #171414;
+  --bg-control-selected: #3a3a3a;
+  --bg-track: #171414;
+  --bg-track-dim: #120f0f;
+  --bg-sidebar: #040303;
+  --bg-toolbar: #0c0909;
+  --border-strong: #454545;
+  --border-default: #2f2c2c;
+  --border-control: #2f2c2c;
+  --border-subtle: #2b2828;
+  --border-row: #262323;
+  --border-row-dim: #1e1b1b;
+  --border-window: #2f2c2c;
+  --text-primary: #fafafa;
+  --text-body: #f2f2f2;
+  --text-secondary: #dbdbdb;
+  --text-muted: #aeaeae;
+  --text-dim: #aeaeae;
+  --text-faint: #808080;
+  --text-fainter: #808080;
+  --text-ghost: #5c5c5c;
+  --state-disabled: #5c5c5c;
+  --accent: #e5484d;
+  --accent-tint: rgba(229,72,77,0.10);
+  --accent-text: #e5484d;
+  --on-accent: #000000;
+  --rate-up: #65d9eb;
+  --rate-up-tint: rgba(101,217,235,0.12);
+  --rate-up-text: #a3e4ef;
+  --progress-active: #7698fd;
+  --progress-complete: #6bd586;
+  --status-error: #f17471;
+  --status-warn: #f2cf76;
+  --label-apps: #9e99f7;
+  --label-apps-text: #b9b8f5;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-20: 20px;
+  --radius-chip: 4px;
+  --radius-control: 6px;
+  --radius-card: 6px;
+  --radius-panel: 10px;
+  --radius-native: 7px;
+  --radius-native-window: 11px;
+  --radius-full: 9999px;
+  --h-topbar: 44px;
+  --h-toolbar: 48px;
+  --h-native-toolbar: 52px;
+  --h-row: 28px;
+  --h-row-compact: 28px;
+  --h-header: 28px;
+  --h-control: 24px;
+  --font-sans: "Xcalibur Inter", "Inter", system-ui, sans-serif;
+  --font-native: "Xcalibur Inter", "Inter", system-ui, sans-serif;
+  --font-mono: "Xcalibur OpenMono", ui-monospace, monospace;
+  --shadow-window: 0px 8px 16px 0px rgba(0,0,0,0.3);
+  --shadow-modal: 0px 16px 32px 0px rgba(0,0,0,0.3);
+  --shadow-menu: 0px 8px 16px 0px rgba(0,0,0,0.3);
+  --focus: #e5484d;
+  --warn-tint: rgba(242,207,118,0.12);
+  --apps-tint: rgba(158,153,247,0.14);
+  --error-tint: rgba(241,116,113,0.14);
+  --error-text: #f29b96;
+  --body-size: 13px;
+
+  /* ── Shape of the Dark theme, from xx-ui (Palette::from_tokens, `panels`) ── */
+  --window: var(--bg-canvas);            /* behind the sidebar and the content panel */
+  --panel: var(--bg-app);                /* the rounded content panel: the red-tinted one */
+  --hover: rgba(255,255,255,0.06);       /* under the pointer: rows, buttons, sidebar items */
+  --selected: rgba(255,255,255,0.10);    /* selected row: rounded fill, no accent bar */
+  --name: var(--text-muted);             /* an unselected item's name */
+  --icon: var(--text-faint);
+  --link: var(--accent-text);
+  --radius-row: 6px;
+  --sidebar-width: 240px;
+  --panel-gap: 8px;                      /* window edge ↔ sidebar ↔ content panel */
+  --icon-ui: 16px;
+  --line-height: 20px;                   /* body is 13/20 */
+  --caption-size: 12px;
+  --weight-title: 500;
+}

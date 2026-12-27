@@ -1,0 +1,31 @@
+node_modules/
+dist/
+coverage/
+test-results/
+playwright-report/
+*.local
+.DS_Store
+.wrangler/
+
+# Reference material for the look, which stays out of this repository. Only what Heme is built from
+# is kept: its tokens, the icons, and the fonts with their licences.
+design-system/*
+!design-system/heme/
+!design-system/app/
+design-system/app/*
+!design-system/app/icons/
+!design-system/kit/
+design-system/kit/*
+!design-system/kit/LICENSE-*
+!design-system/kit/blackbird/
+design-system/kit/blackbird/*
+!design-system/kit/blackbird/assets/
+design-system/kit/blackbird/assets/*
+!design-system/kit/blackbird/assets/fonts/
+design-system/kit/blackbird/assets/fonts/*
+!design-system/kit/blackbird/assets/fonts/XcaliburInter-Regular.ttf
+!design-system/kit/blackbird/assets/fonts/XcaliburInter-Medium.ttf
+!design-system/kit/blackbird/assets/fonts/XcaliburInter-SemiBold.ttf
+!design-system/kit/blackbird/assets/fonts/XcaliburOpenMono-Regular.ttf
+!design-system/kit/blackbird/assets/fonts/Inter-LICENSE.txt
+!design-system/kit/blackbird/assets/fonts/OpenMono-LICENSE.txt
