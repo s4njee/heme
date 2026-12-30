@@ -1,9 +1,9 @@
 import { Camera } from 'molstar/lib/mol-canvas3d/camera';
-import type { Canvas3D } from 'molstar/lib/mol-canvas3d/canvas3d';
 import type { Scene } from 'molstar/lib/mol-gl/scene';
 import { Sphere3D } from 'molstar/lib/mol-math/geometry';
 import { Quat, Vec3 } from 'molstar/lib/mol-math/linear-algebra';
 import type { Axis, CameraView, Clipping } from '../../types';
+import type { StageCanvas } from './stage';
 
 /** Where the camera is and what it turns around. `radius` is how much around that is in view. */
 export interface Pose {
@@ -58,7 +58,7 @@ export class CameraRig {
   private readonly stop: () => void;
 
   constructor(
-    private readonly canvas: Canvas3D,
+    private readonly canvas: StageCanvas,
     private readonly onChange: () => void,
   ) {
     this.camera = canvas.camera;

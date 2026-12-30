@@ -1,6 +1,17 @@
 import { defineConfig, devices } from '@playwright/test';
+import type { Options } from './tests/e2e/app';
 
-export default defineConfig({
+const chromium = {
+  ...devices['Desktop Chrome'],
+  // The full browser, because the smaller headless one can't use a real GPU.
+  channel: 'chromium',
+  launchOptions: {
+    args: process.env.CI ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [],
+  },
+  viewport: { width: 1280, height: 800 },
+};
+
+export default defineConfig<Options>({
   testDir: 'tests/e2e',
   outputDir: 'test-results',
   fullyParallel: true,
@@ -23,18 +34,11 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    {
-      name: 'chromium',
-      use: {
-        ...devices['Desktop Chrome'],
-        // The full browser, because the smaller headless one can't use a real GPU.
-        channel: 'chromium',
-        launchOptions: {
-          args: process.env.CI ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [],
-        },
-        viewport: { width: 1280, height: 800 },
-      },
-    },
+    { name: 'chromium', use: chromium },
+    // The same tests, drawn by our own renderer, which needs a GPU.
+    ...(process.env.CI
+      ? []
+      : [{ name: 'webgpu', use: { ...chromium, renderer: 'heme' as const } }]),
   ],
   webServer: {
     command: 'pnpm build && pnpm preview',

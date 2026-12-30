@@ -32,7 +32,7 @@ export class SessionError extends Error {
 }
 
 /** Goes up when the format changes. Older ones have to stay readable: see `UPGRADES`. */
-const VERSION = 1;
+const VERSION = 2;
 
 /** What is written. Each version of it is what `UPGRADES` turned the one before into. */
 interface Written {
@@ -44,7 +44,16 @@ interface Written {
 }
 
 /** From each version to the next, for sessions that were saved by an older Heme. */
-const UPGRADES: Readonly<Record<number, (old: object) => object>> = {};
+const UPGRADES: Readonly<Record<number, (old: object) => object>> = {
+  // Lamps and the lens were off to begin with. What was made then goes on looking that way.
+  1: (old) => {
+    const { commands } = old as { commands?: unknown };
+    return Array.isArray(commands) ? { ...old, commands: [...PLAINLY, ...commands] } : old;
+  },
+};
+
+/** What makes a view without lamps and the lens, whatever is usual where it is opened. */
+export const PLAINLY = ['lamp off', 'lens off'] as const;
 
 /** `digits` after the point, where a short text matters more than the last bit. */
 export function write({ commands, camera, files }: SavedSession, digits?: number): string {

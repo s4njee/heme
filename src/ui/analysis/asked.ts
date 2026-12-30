@@ -1,4 +1,5 @@
 import { type Accessor, createEffect, createSignal } from 'solid-js';
+import { CommandError } from '../../commands/types';
 import { EngineError, type Engine } from '../../engine';
 import type { App } from '../../state/app';
 
@@ -51,7 +52,7 @@ export function createAnswer<T>(
 }
 
 export function problemOf(error: unknown): string {
-  if (error instanceof EngineError) return error.message;
+  if (error instanceof EngineError || error instanceof CommandError) return error.message;
   console.error(error);
   return 'That didn’t work.';
 }

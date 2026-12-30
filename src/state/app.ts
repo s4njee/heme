@@ -3,10 +3,17 @@ import { CommandBus, type HistoryState, type LogEntry } from '../commands/bus';
 import type { Vocabulary } from '../commands/complete';
 import type { Command, CommandContext, SceneNote, ScriptOptions } from '../commands/types';
 import { FileShelf, isScript, isSession } from '../data/files';
-import { createEngine, type Engine, EngineError, type Pick } from '../engine';
+import {
+  createEngine,
+  type Engine,
+  EngineError,
+  type EngineEvents,
+  type Pick,
+  type RendererName,
+} from '../engine';
 import { createEncoder } from '../media/encoder';
 import { fromFile, fromLink, hasSession, type SavedSession } from '../session/format';
-import { prepareSession } from '../session/open';
+import { needsOurs, prepareSession } from '../session/open';
 import { type LastSession, SessionStore } from '../session/store';
 import { takeSession } from '../session/take';
 import { downloadFile } from '../ui/download';
@@ -18,10 +25,17 @@ import { createEngineBridge, type EngineBridge } from './bridge';
 import { codesInLink } from './link';
 import { click, type Measuring, placeFor, START } from './measuring';
 import { actionFor } from './picking';
-import { readMouseMode, readSequence, rememberMouseMode, rememberSequence } from './preferences';
+import {
+  readMouseMode,
+  readRenderer,
+  readSequence,
+  rememberMouseMode,
+  rememberRenderer,
+  rememberSequence,
+} from './preferences';
 import { Player } from './player';
 import { createRecent, type RecentEntry } from './recent';
-import { isReload, tabId } from './tab';
+import { isReload, readBorrowed, rememberBorrowed, tabId } from './tab';
 
 export type EngineStatus =
   | { readonly kind: 'starting' }
@@ -134,6 +148,16 @@ export interface App extends Omit<EngineBridge, 'connect'> {
   mount(host: HTMLElement): () => void;
   /** Throw the 3D view away, start a new one and rebuild the scene. */
   restart(): void;
+  /** Who draws, and why it can't be our own renderer, if that was tried. */
+  readonly renderer: Accessor<{ readonly name: RendererName; readonly trouble: string }>;
+  /** Have another renderer draw everything that is there, from now on. */
+  drawWith(name: RendererName): void;
+  /** Do what only our own renderer can show, in that one. */
+  doInOurs(command: Command): Promise<boolean>;
+  /** Whether a movement can be anywhere between its states, or only at one of them. */
+  canGlide(name: string): boolean;
+  /** Hear where moving objects are. Returns how to stop that. */
+  onGlide(listener: (at: EngineEvents['glide']) => void): () => void;
 }
 
 const LOG_LIMIT = 500;
@@ -143,6 +167,7 @@ const AUTOSAVE_MS = { command: 100, view: 1000 };
 export function createApp(): App {
   const { connect, ...signals } = createEngineBridge();
   const [status, setStatus] = createSignal<EngineStatus>({ kind: 'starting' });
+  const [renderer, setRenderer] = createSignal({ name: readRenderer(), trouble: '' });
   const [log, setLog] = createSignal<readonly LogEntry[]>([]);
   const [pending, setPending] = createSignal(0);
   const [activity, setActivity] = createSignal('');
@@ -177,6 +202,8 @@ export function createApp(): App {
   let autosave = 0;
   let autosaveDue = 0;
   let opening = false;
+  /** Whether our own renderer draws because of what is shown, and not because it was chosen. */
+  let borrowed = false;
   /** Off after a session that lacks something was opened, until there is something new to keep. */
   let keeping = true;
 
@@ -292,10 +319,19 @@ export function createApp(): App {
       });
   }
 
-  async function openSession(name: string, session: Promise<SavedSession> | SavedSession) {
+  /** What this page is known by: an address without anything in it counts too. */
+  const here = () => window.location.hash || '#';
+
+  /** What is opened at an address can also decide who draws. */
+  async function openSession(
+    name: string,
+    session: Promise<SavedSession> | SavedSession,
+    address = '',
+  ) {
     try {
       const { camera, ...rest } = await session;
       const { commands, problems } = prepareSession({ camera, ...rest }, files);
+      if (address) borrow(needsOurs(commands) ? address : '');
       opening = true;
       const worked = await bus.open(name, commands, camera);
       for (const problem of problems) bus.report(problem);
@@ -340,16 +376,20 @@ export function createApp(): App {
     else if (action) void bus.dispatch(action);
   }
 
-  function start(target: HTMLElement): void {
+  function start(target: HTMLElement, trouble = ''): void {
     let live = true;
     const { resolve, reject } = engine;
     setMode(null);
     setStatus({ kind: 'starting' });
+    const name = trouble ? 'molstar' : chosen();
+    setRenderer({ name, trouble });
     const options = {
+      renderer: name,
       background: VIEWPORT_BACKGROUND,
       palette: MOLECULE_PALETTE,
       mouseMode: readMouseMode(),
       sequence: readSequence(),
+      still: matchMedia('(prefers-reduced-motion: reduce)').matches,
     };
     createEngine(target, options).then(
       (created) => {
@@ -390,6 +430,8 @@ export function createApp(): App {
       (error: unknown) => {
         if (!live) return;
         const known = error instanceof EngineError;
+        // Mol* can draw on computers where our own renderer can't.
+        if (known && error.code === 'webgpu-unavailable') return start(target, error.message);
         if (!known) console.error(error);
         const message = known
           ? error.message
@@ -401,6 +443,28 @@ export function createApp(): App {
     stop = () => {
       live = false;
     };
+  }
+
+  /** Who should draw. A link or a look doesn't change what was chosen for everything else. */
+  const chosen = (): RendererName => (borrowed ? 'heme' : readRenderer());
+
+  function restart(): void {
+    if (!host) return;
+    player.stop();
+    const camera = running?.getView() ?? null;
+    stop();
+    engine = pendingEngine();
+    host.replaceChildren();
+    start(host);
+    void bus.replay([...bus.recorded()], camera);
+  }
+
+  /** What is already open comes along, so that undo can go back to it from the link. */
+  function borrow(link: string): void {
+    const before = chosen();
+    borrowed = link !== '';
+    rememberBorrowed(link);
+    if (chosen() !== before) restart();
   }
 
   /** Scripts are only shown: running one can replace everything that is there. */
@@ -419,16 +483,18 @@ export function createApp(): App {
     last,
     async resume() {
       const before = last();
-      if (before) await openSession(before.title, before.session);
+      if (before) await openSession(before.title, before.session, here());
     },
     async follow(address) {
       const url = new URL(address);
+      // What an address without anything in it is remembered as.
+      const link = url.hash || '#';
       const before = await store.last().catch(() => null);
       if (isReload() && before?.tab === tabId() && before.address === url.hash) {
-        return openSession(before.title, before.session);
+        return openSession(before.title, before.session, readBorrowed() === link ? link : '');
       }
       const codes = codesInLink(url);
-      if (hasSession(url)) await openSession('the link', fromLink(url));
+      if (hasSession(url)) await openSession('the link', fromLink(url), url.hash);
       else if (codes) await bus.dispatch({ name: 'fetch', args: { code: codes } });
       else if (bus.recorded().length === 0) setLast(before);
     },
@@ -486,7 +552,7 @@ export function createApp(): App {
         }
         if (isSession(file.name)) {
           const data = file.arrayBuffer().then((data) => fromFile(new Uint8Array(data)));
-          await openSession(file.name, data);
+          await openSession(file.name, data, here());
           continue;
         }
         try {
@@ -512,15 +578,19 @@ export function createApp(): App {
         engine = pendingEngine();
       };
     },
-    restart() {
-      if (!host) return;
-      player.stop();
-      const camera = running?.getView() ?? null;
-      stop();
-      engine = pendingEngine();
-      host.replaceChildren();
-      start(host);
-      void bus.replay([...bus.recorded()], camera);
+    restart,
+    renderer,
+    canGlide: (name) => running?.canGlide(name) ?? false,
+    onGlide: (listener) => running?.on('glide', listener) ?? (() => {}),
+    doInOurs(command) {
+      if (chosen() !== 'heme') borrow(here());
+      return bus.dispatch(command);
+    },
+    drawWith(name) {
+      borrowed = false;
+      rememberBorrowed('');
+      rememberRenderer(name);
+      restart();
     },
   };
 }

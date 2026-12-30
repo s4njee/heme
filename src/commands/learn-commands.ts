@@ -1,3 +1,4 @@
+import { again } from '../files';
 import { describeResidue } from '../analysis/names';
 import { aminoAcid } from '../learn/amino-acids';
 import { LEVEL_ABOUT, LEVEL_NAMES, LEVELS, type Level, levelCommands } from '../learn/levels';
@@ -33,7 +34,7 @@ function sceneOf(scenes: ReadonlyMap<string, unknown>, key: string): string {
 const percent = (share: number) => `${(share * 100).toFixed(share < 0.1 ? 1 : 0)}%`;
 
 /** The tours are long texts, so they are loaded when someone asks for one. */
-const loadTours = () => import('../learn/tours');
+const loadTours = () => again(() => import('../learn/tours'));
 
 export const LEARN_COMMANDS: Pick<Registry, LearnCommand> = {
   learn: {

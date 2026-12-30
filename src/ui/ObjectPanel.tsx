@@ -20,7 +20,7 @@ import { formatValue } from '../commands/measured';
 import { PopoverButton } from './primitives/Menu';
 import { PanelRow } from './PanelRow';
 import { RowMenus, type Target } from './RowMenus';
-import { StateControls } from './StateControls';
+import { MovementControls, StateControls } from './StateControls';
 
 type Obj = ObjectSummary;
 
@@ -328,7 +328,9 @@ export function ObjectPanel() {
         />
         <Show when={props.object.states > 1}>
           <li class="row-extra" style={{ '--level': level() }}>
-            <StateControls object={props.object} />
+            <Show when={props.object.between} fallback={<StateControls object={props.object} />}>
+              <MovementControls object={props.object} />
+            </Show>
           </li>
         </Show>
         <Show when={open().has(name())}>

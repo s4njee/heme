@@ -37,7 +37,8 @@ async function draw(id) {
     null,
     { timeout: 20_000 },
   );
-  await page.waitForTimeout(1200);
+  // With the lens, a picture is averaged from 64 of them, one for each time the screen refreshes.
+  await page.waitForTimeout(2500);
   if (DRAGS[id]) {
     const [x, y] = [VIEW.width / 2, VIEW.height / 2];
     await page.mouse.move(x, y);
@@ -46,7 +47,7 @@ async function draw(id) {
     await page.mouse.up();
     // Off the molecule, so that nothing is highlighted, and until it stops turning.
     await page.mouse.move(2, 2);
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(2500);
   }
   const png = await page.screenshot({
     clip: { x: SIZE.width * 0.1, y: SIZE.height * 0.1, ...SIZE },

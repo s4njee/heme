@@ -42,6 +42,23 @@ function Align() {
     const args = { name, selection };
     return (await app.do({ name: 'create', args })) ? name : null;
   };
+  /** The same molecule in two shapes, as one that goes from the first to the second. */
+  const morph = async () => {
+    const chosen = fitting();
+    if (!chosen) return;
+    setWorking(true);
+    try {
+      const taken = [...app.objects(), ...app.selections()].map(({ name }) => name);
+      const args = {
+        name: freeName('movement', taken),
+        start: chosen.mobile.object,
+        end: chosen.target.object,
+      };
+      await app.doInOurs({ name: 'morph', args });
+    } finally {
+      setWorking(false);
+    }
+  };
   const align = async () => {
     const chosen = fitting();
     if (!chosen) return;
@@ -105,6 +122,11 @@ function Align() {
             <Button primary disabled={working() || isSame()} onClick={() => void align()}>
               {isWithinOne() ? 'Copy and align' : 'Align'}
             </Button>
+            <Show when={!isWithinOne() && method() === 'sequence'}>
+              <Button disabled={working()} onClick={() => void morph()}>
+                Move between them
+              </Button>
+            </Show>
             <Show when={isWithinOne()}>
               <span>
                 {isSame()

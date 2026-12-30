@@ -1,16 +1,17 @@
+import { MOST_LAMPS } from '../gpu/drawable';
 import {
   Bond,
   type ElementIndex,
   StructureProperties as Props,
   type Model,
-  type Structure,
+  Structure,
   StructureElement,
+  StructureSymmetry,
   Unit,
 } from 'molstar/lib/mol-model/structure';
 import { OrderedSet, SortedArray } from 'molstar/lib/mol-data/int';
 import { BondType } from 'molstar/lib/mol-model/structure/model/types';
 import { EmptyLoci, EveryLoci, isEmptyLoci, type Loci } from 'molstar/lib/mol-model/loci';
-import type { Camera } from 'molstar/lib/mol-canvas3d/camera';
 import type { ClickEvent } from './render/pointer';
 import type { PluginContext } from 'molstar/lib/mol-plugin/context';
 import { Mat4, Vec3 as MolVec3 } from 'molstar/lib/mol-math/linear-algebra';
@@ -27,6 +28,8 @@ import { SelectionError } from '../../selection/parser';
 import { expressionFor, value } from '../../selection/pick';
 import { isLight } from '../color';
 import { densityLegend } from '../density';
+import { fieldLegend } from '../field';
+import { hollowsLegend } from '../hollows';
 import { interactionLegend } from '../interactions';
 import { Emitter } from '../emitter';
 import {
@@ -87,6 +90,8 @@ import {
   type ResidueArea,
   type ResidueFluctuation,
   type ResidueSummary,
+  type FieldSummary,
+  type HollowsSummary,
   type Rgb,
   type SelectionSummary,
   type SequenceChain,
@@ -99,9 +104,13 @@ import {
   type Vec3,
   type ViewOptions,
   type ViewState,
+  type LampSummary,
+  type MorphSummary,
 } from '../types';
 import { Contacts, type SavedContacts } from './contacts';
 import { Densities, densityNames, inFileFrame, type SavedDensities } from './densities';
+import { FOLLOWS, Glides, type Mover } from './gliding';
+import type { Lamps } from '../gpu/drawable';
 import { CameraRig } from './render/camera';
 import {
   changedTrajectory,
@@ -109,9 +118,20 @@ import {
   GivenTrajectory,
   Moved,
   Remaining,
+  trajectoryAlong,
 } from './render/copies';
 import { Controls } from './render/controls';
-import { DEFAULT_SHADING, effectsOf, finishOf, lightingOf } from './render/finish';
+import {
+  DEFAULT_FIELD,
+  DEFAULT_HOLLOWS,
+  DEFAULT_LAMP,
+  DEFAULT_LENS,
+  UNLIT,
+  DEFAULT_SHADING,
+  effectsOf,
+  finishOf,
+  lightingOf,
+} from './render/finish';
 import { between, eased, turned } from './render/flight';
 import { labelLook } from './render/label-look';
 import { type DrawnLabel, LabelDragging } from './render/label-dragging';
@@ -119,7 +139,8 @@ import { LIFT, SIZE } from './render/labels';
 import { LETTERS, LIFT as VALUE_LIFT, MeasurementShape } from './render/measurements';
 import { ObjectView } from './render/object-view';
 import { createPlugin } from './render/plugin';
-import { lookAgain, Rest, toPick } from './render/pointer';
+import { Rest, toPick } from './render/pointer';
+import type { LensWanted, MistWanted, Size, Stage, StageCanvas } from './render/stage';
 import { DensityShape } from './render/density';
 import { compute } from './render/surface/client';
 import { describeBalls, relativeArea } from './structure/accessibility';
@@ -147,7 +168,7 @@ import {
   shownIn,
 } from './structure/carry-over';
 import { appearanceOf } from './structure/appearance';
-import { describeCharges } from './structure/charges';
+import { describeCharges, joinCharges } from './structure/charges';
 import {
   carryComparison,
   compared,
@@ -186,6 +207,7 @@ import {
   saveLabels,
 } from './structure/labels';
 import * as measuring from './structure/measurements';
+import { countChains, type Path, pathBetween, presenceAt } from './structure/morph';
 import { originOf, originOfPdb } from './structure/origin';
 import { describeParts, type Parts, partsOf } from './structure/parts';
 import {
@@ -205,7 +227,12 @@ import {
   positionsOf,
   principalView,
 } from './structure/geometry';
-import { linkPolymers } from './structure/links';
+import type { FieldLines } from './structure/field-lines';
+import type { Hollows } from './structure/hollows';
+import { wallsOf } from './structure/walls';
+import { atomsOfLamps, type Lamp, lampsIn } from './structure/lamps';
+import { linkPolymers, linksIn } from './structure/links';
+import { componentsAmong, visit, type Visits } from './structure/guests';
 import {
   letterOf,
   markPredicted,
@@ -235,6 +262,27 @@ interface Source {
   readonly origin: Origin | null;
   /** Where its states were put, if they were fitted on one of them. */
   readonly poses?: Poses | undefined;
+  /** For a movement that was worked out from two structures. */
+  readonly path?:
+    (Path & Visits & { readonly between: readonly [from: string, to: string] }) | undefined;
+}
+
+/** Without being asked to, only ligands with at least this many atoms shine. */
+const SMALLEST_LAMP = 9;
+
+/** Up to so many atoms, what comes on the way of a movement is drawn as spheres. */
+const FEW = 3;
+
+const overlaps = (some: Atoms | null | undefined, others: Atoms) =>
+  !!some && !Atoms.isEmpty(Atoms.intersect(some, others));
+
+/** What stands where others have the experiment that they come from. */
+const CALCULATED: Experiment = { method: 'Calculated', resolution: null };
+
+/** Atoms by their numbers in the model of an object. */
+interface Owner {
+  readonly id: number;
+  readonly atoms: readonly number[];
 }
 
 /** One state of a source, as listed in the file or built into an assembly. */
@@ -268,6 +316,10 @@ interface LoadedObject extends Source, Drawn {
   readonly allStates: boolean;
   readonly others: readonly Other[];
   enabled: boolean;
+  /** Goes back and forth between its states. */
+  moving?: boolean;
+  /** Between two states, counting from 1. */
+  place?: number;
   drawing: DrawingOptions;
   group: string | null;
   /** Whether it was on when its group was turned off. */
@@ -402,9 +454,36 @@ export class MolstarEngine implements Engine {
     null;
   private readonly reached = new WeakMap<Structure, Promise<Map<number, Map<number, number>>>>();
   private readonly named = new NamedSelections();
+  private readonly glides: Glides;
   private readonly rig: CameraRig;
   private readonly controls: Controls;
   private viewOptions: ViewOptions;
+  /** Whether there may be lamps. */
+  private lit = false;
+  /** Where lamps are and what the lens is on, before anything moves, and what they go along with. */
+  private lampsNow: (Lamps & { readonly owners: readonly Owner[] }) | null = null;
+  private lensNow: (LensWanted & { readonly owners: readonly Owner[] }) | null = null;
+  /** The lines of the electric field, and what they were found for. */
+  private fieldNow: {
+    readonly structures: readonly Structure[];
+    readonly near: readonly Atoms[] | null;
+    readonly found: Promise<FieldLines | null>;
+    lines: FieldLines | null;
+  } | null = null;
+  private fieldShown = '';
+  private hollowsNow: {
+    readonly structures: readonly Structure[];
+    readonly near: readonly Atoms[] | null;
+    readonly width: number;
+    readonly found: Promise<Hollows | null>;
+    hollows: Hollows | null;
+  } | null = null;
+  private hollowsShown = '';
+  /** Mist of density maps, and that which fills hollows. */
+  private mists: { maps: readonly MistWanted[]; hollows: readonly MistWanted[] } = {
+    maps: [],
+    hollows: [],
+  };
   /** For objects that are still to come. */
   private usual = DEFAULT_DRAWING;
   private highlighted: { atoms: Atoms; everywhere: Atoms[] } | null = null;
@@ -423,11 +502,15 @@ export class MolstarEngine implements Engine {
   private captured = false;
 
   static async create(host: HTMLElement, options: EngineOptions): Promise<MolstarEngine> {
-    return new MolstarEngine(await createPlugin(host, options), host, options);
+    let engine: MolstarEngine | null = null;
+    const lost = () => engine?.events.emit('context', 'lost');
+    const { plugin, stage } = await createPlugin(host, options, lost);
+    return (engine = new MolstarEngine(plugin, stage, host, options));
   }
 
   private constructor(
     private readonly plugin: PluginContext,
+    private readonly stage: Stage,
     private readonly host: HTMLElement,
     private readonly options: EngineOptions,
   ) {
@@ -450,9 +533,18 @@ export class MolstarEngine implements Engine {
           return shape.ref;
         },
         discard: (ref) => this.discard(ref),
+        mist: stage.hasMist ? (job) => compute('mist', job) : null,
+        setMists: (maps) => this.setMists({ maps }),
       },
       options.palette,
     );
+    this.glides = new Glides({
+      stage,
+      mover: (id) => this.moverOf(id),
+      drawState: (id, state) => this.drawOnTheWay(id, state),
+      seconds: () => this.viewOptions.moveSeconds,
+      moved: (mover, place) => this.moved(mover, place),
+    });
     this.rig = new CameraRig(this.canvas(), () => this.events.emit('view', this.view()));
     this.controls = new Controls(this.canvas(), this.rig);
     this.viewOptions = {
@@ -466,8 +558,16 @@ export class MolstarEngine implements Engine {
       granularity: 'residue',
       legend: true,
       frameRate: 10,
+      moveSeconds: 4,
       sequence: options.sequence,
       ...DEFAULT_SHADING,
+      ...DEFAULT_LAMP,
+      ...DEFAULT_LENS,
+      ...(stage.hasLamps ? {} : UNLIT),
+      ...DEFAULT_FIELD,
+      ...DEFAULT_HOLLOWS,
+      ...(options.still ? { fieldSpeed: 0 } : {}),
+      art: 'none',
       opaquePictures: true,
     };
     this.shade(this.viewOptions);
@@ -480,12 +580,12 @@ export class MolstarEngine implements Engine {
       rest.cancel();
       this.hover(current.loci);
       if (!isEmptyLoci(current.loci) || !page) return;
-      rest.then(() => {
-        const loci = lookAgain(this.canvas(), page);
-        if (!isEmptyLoci(loci)) this.hover(loci);
+      rest.then(async (isStill) => {
+        const loci = await this.stage.lookAgain(page);
+        if (!isEmptyLoci(loci) && isStill()) this.hover(loci);
       });
     });
-    const click = interaction.click.subscribe((event) => this.click(event, host));
+    const click = interaction.click.subscribe((event) => void this.click(event, host));
     const lost = () => this.events.emit('context', 'lost');
     const restored = () => this.events.emit('context', 'restored');
     // Context events don't bubble, so catch them on the way down to Mol*'s canvas.
@@ -496,6 +596,7 @@ export class MolstarEngine implements Engine {
       () => rest.dispose(),
       () => click.unsubscribe(),
       () => this.controls.dispose(),
+      () => this.glides.dispose(),
       () => this.dragging?.dispose(),
       () => this.rig.dispose(),
       () => host.removeEventListener('webglcontextlost', lost, true),
@@ -573,6 +674,7 @@ export class MolstarEngine implements Engine {
     }
     const object = this.get(name);
     this.loaded.delete(object.name);
+    this.glides.forget(object.id);
     this.named.forget(object.name);
     await this.withdraw(object);
     await this.settle();
@@ -643,6 +745,7 @@ export class MolstarEngine implements Engine {
       trajectory,
       states: state === undefined ? object.states : 1,
       poses: state === undefined ? object.poses : onlyPose(object.poses, state),
+      path: state === undefined ? object.path : undefined,
     };
     const { assembly, drawing, matrix, assigned } = object;
     const from = object.structure.models[0]!;
@@ -709,6 +812,12 @@ export class MolstarEngine implements Engine {
   async addHydrogens(selection: string): Promise<number> {
     let added = 0;
     const matches = this.matchSome(selection);
+    if (matches.some(({ object }) => object.path)) {
+      throw new EngineError(
+        'no-hydrogens',
+        'A movement can’t be given hydrogens. Give them to its two ends, and make it again.',
+      );
+    }
     if (!matches.some(({ object }) => canHydrogenate(object.structure.models[0]!))) {
       throw new EngineError(
         'no-hydrogens',
@@ -1092,8 +1201,15 @@ export class MolstarEngine implements Engine {
       textScale: this.usual.labelScale,
       ...look,
     });
+    // Their ends stay behind, and their values with them, while an object is on its way.
+    const left = (
+      corners: readonly (readonly { readonly object: number; readonly atom: number }[])[],
+    ) =>
+      corners
+        .flat()
+        .some(({ object, atom }) => this.isOnTheWay(object) || !this.presenceOf(object, atom));
     for (const one of this.measured) {
-      if (!one.enabled) continue;
+      if (!one.enabled || left(one.groups.flat())) continue;
       const places = points(one);
       const props = propsFor(one.dashes);
       const { name, kind, offset, dashes } = one;
@@ -1104,7 +1220,8 @@ export class MolstarEngine implements Engine {
     const { interactions: colors } = this.options.palette;
     for (const set of this.contacts.all()) {
       if (!set.enabled) continue;
-      for (const [kind, paths] of pathsOf(set, locate)) {
+      const still = { ...set, found: set.found.filter(({ ends }) => !left(ends)) };
+      for (const [kind, paths] of pathsOf(still, locate)) {
         const props = propsFor({ ...INTERACTION_DASHES, color: colors[kind], labels: false });
         const drawing = { paths, dots: [], labels: [] };
         wanted.set(JSON.stringify([set.name, kind, paths, props]), () => ({ drawing, props }));
@@ -1136,7 +1253,7 @@ export class MolstarEngine implements Engine {
     await this.drawSpotlight();
     await this.drawMeasurements();
     await this.maps.draw(this.isLight());
-    this.changed();
+    await this.changed();
   }
 
   // ── Density maps ─────────────────────────────────────────────────────────
@@ -1167,7 +1284,7 @@ export class MolstarEngine implements Engine {
     const { atoms: positions } = inFileFrame(positionsOf([atoms], false), placeInScene(object));
     const about = { object: object.id, entry, atoms: positions, radius, style };
     const names = await this.maps.add(name, data, about, { level, usual: usualLevel });
-    this.changed();
+    await this.changed();
     return this.densities().filter((one) => names.includes(one.name));
   }
 
@@ -1177,7 +1294,7 @@ export class MolstarEngine implements Engine {
       throw new EngineError('unknown-object', 'There is no density map yet. Use density first.');
     }
     await this.maps.change(change, name);
-    this.changed();
+    await this.changed();
   }
 
   densities(): readonly DensitySummary[] {
@@ -1309,6 +1426,268 @@ export class MolstarEngine implements Engine {
         await view.setSpotlight({ bright: atoms[i]!, sticks: atoms[i]! });
       }
     }
+  }
+
+  /** Which residues would be lamps. Only what can be seen shines. */
+  private lampsFor(selection: string): { object: LoadedObject; lamps: Lamp[] }[] {
+    if (!selection) return [];
+    const objects = [...this.loaded.values()].filter(({ enabled }) => enabled);
+    const main = selection === 'on' || selection === 'auto';
+    const wanted = main
+      ? objects.map((object) => ({ object, atoms: object.classes.ligand }))
+      : this.match(selection).filter(({ object }) => object.enabled);
+    const found = wanted.flatMap(({ object, atoms }) => {
+      const seen = object.view.visible();
+      if (seen.length === 0) return [];
+      const shown = seen.reduce((all, one) => Atoms.union(all, one));
+      return lampsIn(Atoms.intersect(atoms, shown)).map((lamp) => ({ object, lamp }));
+    });
+    found.sort((a, b) => b.lamp.size - a.lamp.size);
+    // Salts and what is left of the solvent would light places where nothing happens.
+    const least = Math.max(
+      main ? (found[0]?.lamp.size ?? 0) / 2 : 0,
+      selection === 'auto' ? SMALLEST_LAMP : 0,
+    );
+    const lit = found.slice(0, MOST_LAMPS).filter(({ lamp }) => lamp.size >= least);
+    return objects.map((object) => ({
+      object,
+      lamps: lit.filter((one) => one.object === object).map(({ lamp }) => lamp),
+    }));
+  }
+
+  lamps(selection = this.viewOptions.lamp): LampSummary {
+    const count = this.lampsFor(selection).reduce((sum, { lamps }) => sum + lamps.length, 0);
+    return { count, most: MOST_LAMPS, light: this.stage.hasLamps };
+  }
+
+  private async drawLamps(): Promise<void> {
+    const { lamp, lampColor, lampBrightness } = this.viewOptions;
+    if (!lamp && !this.lit) return;
+    this.lit = lamp !== '';
+    let wanted: ReturnType<MolstarEngine['lampsFor']> = [];
+    try {
+      wanted = this.lampsFor(lamp);
+    } catch (cause) {
+      // It can name a selection or an object that is gone.
+      if (!(cause instanceof EngineError)) throw cause;
+    }
+    const places = wanted.flatMap(({ lamps }) => lamps.map(({ place }) => place));
+    const color = Color.toRgbNormalized(Color(lampColor)) as unknown as [number, number, number];
+    const owners = wanted.flatMap(({ object, lamps }) =>
+      lamps.map(({ unit, indices }) => ({
+        id: object.id,
+        atoms: indices.map((i) => unit.elements[i]!),
+      })),
+    );
+    this.lampsNow =
+      places.length > 0
+        ? { places, color, strength: lampBrightness, gentle: lamp === 'auto', owners }
+        : null;
+    if (this.lampsNow) this.placeLamps();
+    else this.stage.setLamps(null);
+    for (const object of this.loaded.values()) {
+      const own = wanted.find((one) => one.object === object)?.lamps ?? [];
+      const atoms = own.length > 0 ? atomsOfLamps(object.classes.ligand, own) : null;
+      await object.view.setLamp(atoms);
+    }
+  }
+
+  field(): FieldSummary {
+    return { lines: this.fieldNow?.lines?.lines ?? 0, drawn: this.stage.hasFlow };
+  }
+
+  /** Follow the electric field around everything that is turned on. */
+  private async drawField(): Promise<void> {
+    const { field } = this.viewOptions;
+    if (!this.stage.hasFlow || (!field && !this.fieldNow)) return;
+    const structures = [...this.loaded.values()]
+      .filter(({ enabled }) => enabled)
+      .map(({ structure }) => structure);
+    const near = this.nearTo(field);
+    if (!field || structures.length === 0 || near?.length === 0) {
+      this.fieldNow = null;
+      return this.placeField();
+    }
+    const before = this.fieldNow;
+    if (!before || !isSameField(before, { structures, near })) {
+      const found = compute('field', {
+        ...joinCharges(structures.map((structure) => describeCharges(structure).job)),
+        near: near && Float32Array.from(positionsOf(near)),
+      });
+      this.fieldNow = { structures, near, found, lines: null };
+    }
+    const now = this.fieldNow!;
+    now.lines = await now.found;
+    // Something else may be wanted by now.
+    if (this.fieldNow === now) this.placeField();
+  }
+
+  /** Null for everything, and empty for what can't be found. */
+  private nearTo(selection: string): readonly Atoms[] | null {
+    if (!selection || selection === 'on') return null;
+    try {
+      return this.matchSome(selection).map(({ atoms }) => atoms);
+    } catch (cause) {
+      // It can name something that is gone.
+      if (!(cause instanceof EngineError)) throw cause;
+      return [];
+    }
+  }
+
+  /** Whether anything is between two of its shapes, so that what was found for one is wrong. */
+  private isAnyOnTheWay(): boolean {
+    return [...this.loaded.values()].some(({ id, enabled, state }) => {
+      const place = enabled ? this.glides.placeOf(id) : null;
+      return place !== null && place !== state - 1;
+    });
+  }
+
+  /** The lines belong to one shape, so they go while anything is on its way to another. */
+  private placeField(light = this.isLight()): void {
+    const lines = this.fieldNow?.lines;
+    const away = this.isAnyOnTheWay();
+    const colors = this.fieldColors(light);
+    const shown = lines && !away ? colors.join() : '';
+    if (lines === this.fieldPlaced && shown === this.fieldShown) return;
+    this.fieldPlaced = lines ?? null;
+    this.fieldShown = shown;
+    if (lines && shown) {
+      const share = (i: number) =>
+        Color.toRgbNormalized(Color(colors[i]!)) as unknown as [number, number, number];
+      this.stage.setFlow({ ...lines, colors: [share(0), share(1), share(2)] });
+    } else this.stage.setFlow(null);
+    this.events.emit('view', this.view());
+  }
+  private fieldPlaced: FieldLines | null = null;
+
+  private fieldColors(light: boolean): readonly Rgb[] {
+    const { ramps, onLight } = this.options.palette;
+    return ramps.electrostatic.map((color) => (light ? onLight(color) : color));
+  }
+
+  private fieldLegend(light = this.isLight()): Legend | null {
+    return this.fieldShown ? fieldLegend(this.fieldColors(light)) : null;
+  }
+
+  hollows(): HollowsSummary {
+    const { volumes = [] } = this.hollowsNow?.hollows ?? {};
+    return { volumes: [...volumes], drawn: this.stage.hasMist };
+  }
+
+  /** Fill the channels and pockets of everything that is turned on. */
+  private async drawHollows(): Promise<void> {
+    const { hollows, hollowWidth: width } = this.viewOptions;
+    if (!this.stage.hasMist || (!hollows && !this.hollowsNow)) return;
+    const objects = [...this.loaded.values()].filter(({ enabled }) => enabled);
+    const structures = objects.map(({ structure }) => structure);
+    const near = this.nearTo(hollows);
+    if (!hollows || structures.length === 0 || near?.length === 0) {
+      this.hollowsNow = null;
+      return this.placeHollows();
+    }
+    const before = this.hollowsNow;
+    if (!before || before.width !== width || !isSameField(before, { structures, near })) {
+      const found = compute('hollows', {
+        ...wallsOf(objects.map(({ classes }) => classes.polymer)),
+        near: near && Float32Array.from(positionsOf(near)),
+        width,
+      });
+      this.hollowsNow = { structures, near, width, found, hollows: null };
+    }
+    const now = this.hollowsNow!;
+    now.hollows = await now.found;
+    // Something else may be wanted by now.
+    if (this.hollowsNow === now) this.placeHollows();
+  }
+
+  private placeHollows(light = this.isLight()): void {
+    const hollows = this.hollowsNow?.hollows ?? null;
+    const colors = this.hollowColors(light);
+    const shown = hollows && !this.isAnyOnTheWay() ? colors.join() : '';
+    if (hollows === this.hollowsPlaced && shown === this.hollowsShown) return;
+    this.hollowsPlaced = hollows;
+    this.hollowsShown = shown;
+    const share = (i: number) =>
+      Color.toRgbNormalized(Color(colors[i]!)) as unknown as [number, number, number];
+    // Large hollows would hide what is in them, and ink on white is fainter than light on black.
+    const thickness =
+      (light ? 2.5 : 1) * Math.max(0.06, Math.min(0.25, 5 / (hollows?.sphere[3] ?? 1)));
+    this.setMists({
+      hollows:
+        hollows && shown
+          ? [
+              {
+                ...{ cells: hollows.cells, size: hollows.size, toScene: hollows.toSpace },
+                ...{ sphere: hollows.sphere, level: 0.3, thickness },
+                ...{ color: share(0), others: [share(1), share(2)] },
+              },
+            ]
+          : [],
+    });
+    this.events.emit('view', this.view());
+  }
+  private hollowsPlaced: Hollows | null = null;
+
+  private hollowColors(light: boolean): readonly Rgb[] {
+    const { ramps, onLight } = this.options.palette;
+    return ramps.hollows.map((color) => (light ? onLight(color) : color));
+  }
+
+  private hollowsLegend(light = this.isLight()): Legend | null {
+    return this.hollowsShown ? hollowsLegend(this.hollowColors(light)) : null;
+  }
+
+  private setMists(change: Partial<typeof this.mists>): void {
+    this.mists = { ...this.mists, ...change };
+    this.stage.setMists([...this.mists.maps, ...this.mists.hollows]);
+  }
+
+  private focusLens(): void {
+    const { lens, lensBlur: blur } = this.viewOptions;
+    this.lensNow = null;
+    if (!lens) return this.stage.setLens(null);
+    let focus: LensWanted['focus'] = null;
+    let owners: Owner[] = [];
+    try {
+      if (lens !== 'on' && lens !== 'auto') {
+        focus = triple(boundingSphere(this.toShow(lens)).center);
+        owners = this.matchSome(lens).map(({ object, atoms }) => ({
+          id: object.id,
+          atoms: numbersOf(atoms),
+        }));
+      }
+    } catch (cause) {
+      // It can name something that is gone. The middle of the view is a good guess then.
+      if (!(cause instanceof EngineError)) throw cause;
+    }
+    this.lensNow = { focus, blur, gentle: lens === 'auto', owners };
+    this.placeLens();
+  }
+
+  /** Lamps go along with what they are in. */
+  private placeLamps(): void {
+    if (!this.lampsNow) return;
+    const { places, owners, ...light } = this.lampsNow;
+    const now = places.map((place, i): Vec3 => {
+      const drift = this.driftOf(owners[i]!.id, owners[i]!.atoms);
+      return [place[0] + drift[0], place[1] + drift[1], place[2] + drift[2]];
+    });
+    const shares = owners.map(({ id, atoms }) => this.presenceOf(id, atoms[0]!));
+    this.stage.setLamps({ ...light, places: now, shares });
+  }
+
+  private placeLens(): void {
+    if (!this.lensNow) return;
+    const { focus, blur, gentle, owners } = this.lensNow;
+    if (!focus) return this.stage.setLens({ focus, blur, gentle });
+    const all = owners.reduce((sum, { atoms }) => sum + atoms.length, 0);
+    let [x, y, z] = focus;
+    for (const { id, atoms } of owners) {
+      const [dx, dy, dz] = this.driftOf(id, atoms);
+      const share = atoms.length / all;
+      [x, y, z] = [x + dx * share, y + dy * share, z + dz * share];
+    }
+    this.stage.setLens({ focus: [x, y, z], blur, gentle });
   }
 
   // ── What there is to know about residues ─────────────────────────────────
@@ -1584,6 +1963,12 @@ export class MolstarEngine implements Engine {
     }
     const object = this.get(residue.ref.object);
     const model = object.structure.models[0]!;
+    if (object.path) {
+      throw new EngineError(
+        'cannot-mutate',
+        'A movement can’t be mutated. Change its two ends, and make it again.',
+      );
+    }
     if (!canMutate(model)) {
       throw new EngineError(
         'cannot-mutate',
@@ -1760,8 +2145,16 @@ export class MolstarEngine implements Engine {
 
   async setState(name: string, state: number): Promise<void> {
     const object = this.get(name);
-    checkState(object, state);
-    if (state !== object.state) await this.redraw(object, { state });
+    // Movements have something between their states. Without our renderer, go to the nearest.
+    const nearest = object.path ? Math.round(state) : state;
+    checkState(object, nearest);
+    const between = this.canGlide(name) && state !== nearest;
+    const before = object.place;
+    object.moving = false;
+    delete object.place;
+    if (between) object.place = state;
+    if (nearest !== object.state) await this.redraw(object, { state: nearest });
+    else if (before !== object.place || object.path) await this.settle();
   }
 
   async setAssembly(name: string, assembly: string | null): Promise<void> {
@@ -1776,6 +2169,226 @@ export class MolstarEngine implements Engine {
     }
     if (assembly !== object.assembly) await this.redraw(object, { assembly });
     this.fit([this.get(name)]);
+  }
+
+  // ── Movements ────────────────────────────────────────────────────────────
+
+  async morph(wanted: string, from: string, to: string, states: number): Promise<MorphSummary> {
+    const called = wanted.toLowerCase();
+    if (this.membersOf(wanted)) throw taken(wanted, 'group');
+    if (this.measurementCalled(wanted)) throw taken(wanted, 'measurement');
+    if (this.contacts.called(wanted)) throw taken(wanted, 'interactions');
+    if (this.maps.called(wanted)) throw taken(wanted, 'density map');
+    const previous = [...this.loaded.values()].find((one) => one.name.toLowerCase() === called);
+    const name = previous?.name ?? wanted;
+    const named = [from, to].map((one) => this.matchOne(one, 'start or end a movement with'));
+    if (named[0]!.object === named[1]!.object) {
+      throw new EngineError('cannot-align', 'A movement needs two objects, one for either end.');
+    }
+    if (named.some(({ object }) => object === previous)) {
+      throw new EngineError('cannot-align', 'Give the movement a name that neither end has.');
+    }
+    const dry = named.map(({ object, atoms }) => ({
+      object,
+      atoms: Atoms.subtract(atoms, object.classes.water),
+    }));
+    // Copies of a chain share their places in the file, so what moves can't have any.
+    // A file can also list only half of what the other has, which would then be half a movement.
+    const [copied, other] = dry.map(({ object }) => countCopies(object.structure) > 1);
+    const [few, many] = dry.map(({ atoms }) => countChains(atoms));
+    if (copied || (!other && few! < many!)) dry.reverse();
+    const [first, second] = dry as [Match, Match];
+    if (countCopies(first.object.structure) > 1) {
+      throw new EngineError(
+        'cannot-align',
+        'Both are assemblies, which repeat their chains. Set the assembly of one of them to off.',
+      );
+    }
+    const { object } = first;
+    const model = object.structure.models[0]!;
+    const onTheWay = pathBetween(model, first.atoms, await this.wholeLike(first, second), states);
+    const visited = await this.plugin.runTask(
+      Task.create('Add what comes on the way', (ctx) =>
+        visit(ctx, model, onTheWay, linksIn(object.structure)),
+      ),
+    );
+    const { path } = visited;
+    const trajectory = await this.give(trajectoryAlong(visited.model, visited.links, path.places));
+    const between = [object.name, second.object.name] as const;
+    const source: Source = {
+      name,
+      title: `From ${between.join(' to ')}, with calculated shapes in between`,
+      experiment: null,
+      origin: object.origin ?? originOf(model),
+      data: trajectory.ref,
+      trajectory,
+      states,
+      path: { ...path, between },
+    };
+    const { drawing, assigned } = object;
+    const flags = new Map([...flagsOf(first.atoms).keys()].map((copy) => [copy, path.kept]));
+    const kept = { flags, from: visited.model, sameCopies: true };
+    try {
+      const start = { state: 1, assembly: null, drawing, assigned, kept };
+      const drawn = await this.draw(source, start);
+      const { matches, parents } = visited;
+      const shown = await this.dress(source, object, drawn, matches, parents);
+      const guests = atomsFlagged(drawn.structure, path.arriving);
+      if (!Atoms.isEmpty(guests)) {
+        const guest = { object: { ...source, ...drawn }, atoms: guests };
+        await this.paint({ kind: 'element', keepCarbons: false }, [guest]);
+        // Two or three atoms would get lost as sticks.
+        const small = visited.path.guests.every(({ atoms }) => atoms.length <= FEW);
+        if (small && REPRESENTATIONS.some((one) => overlaps(drawn.view.atomsIn(one), guests))) {
+          const spheres = drawn.view.atomsIn('spheres');
+          await drawn.view.setLayer('spheres', spheres ? Atoms.union(spheres, guests) : guests);
+        }
+        await drawn.view.refreshColors();
+      }
+      this.named.forget(name);
+      this.add({ ...source, ...drawn, drawing, group: null }, shown);
+    } catch (cause) {
+      await this.discard(trajectory.ref);
+      throw cause;
+    }
+    if (previous) await this.withdraw(previous);
+    // They would hide what moves.
+    for (const { object: end } of dry) this.switchTo(this.get(end.name), false);
+    this.fit([this.get(name)]);
+    await this.settle();
+    const { chains, leftOut, rmsd, farthest } = path;
+    return {
+      name,
+      from: between[0],
+      to: between[1],
+      chains,
+      leftOut,
+      arriving: componentsAmong(visited.model, path.arriving),
+      leaving: componentsAmong(visited.model, path.leaving),
+      rmsd,
+      farthest,
+    };
+  }
+
+  /** A file can list half of a molecule that is whole in the other. Then use its assembly. */
+  private async wholeLike(first: Match, { object, atoms }: Match): Promise<Atoms> {
+    const wanted = countChains(first.atoms);
+    if (countChains(atoms) >= wanted || object.assembly !== null) return atoms;
+    if (Atoms.size(atoms) + Atoms.size(object.classes.water) < object.structure.elementCount) {
+      return atoms;
+    }
+    const model = object.structure.models[0]!;
+    for (const { id } of object.summary.assemblies) {
+      const whole = await this.plugin.runTask(
+        StructureSymmetry.buildAssembly(Structure.ofModel(model), id),
+      );
+      const dry = Atoms.subtract(Atoms.all(whole), classifyAtoms(whole).water);
+      if (countChains(dry) === wanted) return dry;
+    }
+    return atoms;
+  }
+
+  private moverOf(id: number): Mover | null {
+    const object = [...this.loaded.values()].find((one) => one.id === id);
+    if (!object?.path) return null;
+    return { ...object, path: object.path, matrix: placeInScene(object) };
+  }
+
+  /** What an object looks like in another state, for the shapes that it has there. */
+  private async drawOnTheWay(id: number, state: number): Promise<ObjectView> {
+    const object = [...this.loaded.values()].find((one) => one.id === id)!;
+    const { assembly, drawing, matrix, assigned, view, structure, shown } = object;
+    const from = structure.models[0]!;
+    const kept = object.kept && { flags: object.kept, from, sameCopies: true };
+    const drawn = await this.draw(object, { state, assembly, drawing, kept, matrix, assigned });
+    const matches = matchAtoms(from, drawn.structure.models[0]!)!;
+    const layers = view.shown().filter(([representation]) => !FOLLOWS.has(representation));
+    await this.dress(object, { structure, shown, view: { shown: () => layers } }, drawn, matches);
+    return drawn.view;
+  }
+
+  canGlide(name: string): boolean {
+    return this.stage.glides && this.get(name).path !== undefined;
+  }
+
+  async setMoving(name: string, moving: boolean): Promise<void> {
+    const object = this.get(name);
+    if (!object.path) {
+      throw new EngineError(
+        'unknown-state',
+        `“${object.name}” isn’t a movement. Make one with morph.`,
+      );
+    }
+    if (moving === (object.moving ?? false)) return;
+    const mover = this.moverOf(object.id);
+    if (moving || !mover) {
+      object.moving = moving;
+      delete object.place;
+      return this.settle();
+    }
+    const state = await this.glides.rest(mover);
+    object.moving = false;
+    if (state === object.state) await this.settle();
+    else await this.redraw(object, { state });
+  }
+
+  /** Have objects move that should, once everything is drawn. */
+  private async moveAll(): Promise<void> {
+    if (!this.stage.glides) return;
+    for (const { id, enabled, moving, place } of [...this.loaded.values()]) {
+      const mover = this.moverOf(id);
+      if (!mover) continue;
+      if (enabled && (moving || place !== undefined)) await this.glides.prepare(mover);
+      if (enabled && moving) this.glides.play(mover);
+      else this.glides.hold(mover, place === undefined ? undefined : place - 1);
+    }
+  }
+
+  /** Whether an object is anywhere else than what is known of it says. */
+  private isOnTheWay(id: number): boolean {
+    const object = [...this.loaded.values()].find((one) => one.id === id);
+    return this.stage.glides && !!object && (!!object.moving || object.place !== undefined);
+  }
+
+  /** How much of an atom there is, which can come or go on the way, from 0 to 1. */
+  private presenceOf(id: number, atom: number): number {
+    const object = [...this.loaded.values()].find((one) => one.id === id);
+    if (!object?.path) return 1;
+    const { arriving, leaving } = object.path;
+    if (!arriving[atom] && !leaving[atom]) return 1;
+    const place = this.glides.placeOf(id) ?? object.state - 1;
+    const share = place / (object.states - 1);
+    return presenceAt(arriving[atom] ? share : 1 - share);
+  }
+
+  private moved({ name }: Mover, place: number): void {
+    this.placeLamps();
+    this.placeLens();
+    if (this.fieldNow) this.placeField();
+    if (this.hollowsNow) this.placeHollows();
+    this.canvas().requestDraw();
+    this.events.emit('glide', { name, place: place + 1 });
+  }
+
+  /** How far the middle of some atoms has gone since the state that their object is drawn in. */
+  private driftOf(id: number, atoms: readonly number[]): Vec3 {
+    const drift: [number, number, number] = [0, 0, 0];
+    const place = this.glides.placeOf(id);
+    const mover = place === null ? null : this.moverOf(id);
+    if (!mover || atoms.length === 0) return drift;
+    const { path, state, matrix } = mover;
+    const first = Math.min(Math.floor(place!), mover.states - 1);
+    const [a, b] = [path.places[first]!, path.places[Math.min(first + 1, mover.states - 1)]!];
+    const [home, share] = [path.places[state - 1]!, place! - first];
+    for (const atom of atoms) {
+      for (let k = 3 * atom, axis = 0; axis < 3; k++, axis++) {
+        drift[axis]! += (a[k]! + (b[k]! - a[k]!) * share - home[k]!) / atoms.length;
+      }
+    }
+    if (!matrix) return drift;
+    const [x, y, z] = drift;
+    const turned = (row: number) => matrix[row]! * x + matrix[row + 4]! * y + matrix[row + 8]! * z;
+    return [turned(0), turned(1), turned(2)];
   }
 
   async setAllStates(name: string, all: boolean): Promise<void> {
@@ -1797,7 +2410,7 @@ export class MolstarEngine implements Engine {
     }
     const others = await this.drawOthers(object);
     this.loaded.set(object.name, { ...object, allStates: true, others });
-    this.changed();
+    await this.changed();
   }
 
   private async drawOthers(object: LoadedObject): Promise<Other[]> {
@@ -1877,7 +2490,7 @@ export class MolstarEngine implements Engine {
       }
     }
     await this.maps.draw();
-    this.changed();
+    await this.changed();
   }
 
   private switchTo(object: LoadedObject, on: boolean): void {
@@ -1920,7 +2533,7 @@ export class MolstarEngine implements Engine {
       }
       this.named.renameObject(object.name, to);
     }
-    this.changed();
+    await this.changed();
   }
 
   setGroup(names: readonly string[], group: string | null): void {
@@ -1938,7 +2551,7 @@ export class MolstarEngine implements Engine {
       for (const object of objects) object.group = called;
     } else for (const object of objects) object.group = null;
     this.arrange([...this.loaded.values()]);
-    this.changed();
+    this.announce();
   }
 
   order(names: readonly string[], location: 'current' | 'top' | 'bottom'): void {
@@ -1946,7 +2559,7 @@ export class MolstarEngine implements Engine {
       names.map((name) => this.get(name)),
       location,
     );
-    this.changed();
+    this.announce();
   }
 
   private without(objects: readonly LoadedObject[]): LoadedObject[] {
@@ -2008,10 +2621,12 @@ export class MolstarEngine implements Engine {
       drawing: object.drawing,
       legends: legendsFor([object], this.isLight()),
       parts: describeParts(object.parts, object.view.visible()),
-      experiment: object.experiment ?? object.summary.experiment,
+      experiment: object.path ? CALCULATED : (object.experiment ?? object.summary.experiment),
       ...(countCopies(object.structure) > 1 ? { copies: countCopies(object.structure) } : {}),
       group: object.group,
       allStates: object.allStates,
+      ...(object.path ? { between: object.path.between, moving: object.moving ?? false } : {}),
+      ...(object.place === undefined ? {} : { place: object.place }),
       polymerRepresentations: REPRESENTATIONS.filter((representation) => {
         if (representation === 'labels') return false;
         const atoms = object.view.atomsIn(representation);
@@ -2098,12 +2713,17 @@ export class MolstarEngine implements Engine {
     return lines.slice(0, most);
   }
 
-  exportAtoms(selection: string, format: AtomFormat): string {
-    const parts = this.matchSome(selection);
-    return exportAtoms(
-      parts.map(({ object, atoms }) => ({ name: object.name, atoms })),
-      format,
-    );
+  exportAtoms(selection: string, format: AtomFormat): { text: string; count: number } {
+    const parts = this.matchSome(selection).map(({ object, atoms }) => {
+      // What isn't there in this state doesn't belong in its file.
+      const { path, structure, state, states } = object;
+      if (!path) return { name: object.name, atoms };
+      const absent = state === 1 ? path.arriving : state === states ? path.leaving : null;
+      const there = absent ? Atoms.subtract(atoms, atomsFlagged(structure, absent)) : atoms;
+      return { name: object.name, atoms: there };
+    });
+    const count = parts.reduce((sum, { atoms }) => sum + Atoms.size(atoms), 0);
+    return { text: exportAtoms(parts, format), count };
   }
 
   async show(representation: Representation, selection: string): Promise<void> {
@@ -2113,7 +2733,7 @@ export class MolstarEngine implements Engine {
       await object.view.setLayer(representation, shown ? Atoms.union(shown, atoms) : atoms);
     }
     await this.follow(matches.map(({ object }) => object));
-    this.changed();
+    await this.changed();
   }
 
   async hide(representation: Representation | null, selection: string): Promise<void> {
@@ -2126,7 +2746,7 @@ export class MolstarEngine implements Engine {
       }
     }
     await this.follow(matches.map(({ object }) => object));
-    this.changed();
+    await this.changed();
   }
 
   async setColor(coloring: Coloring, selection: string): Promise<void> {
@@ -2147,7 +2767,7 @@ export class MolstarEngine implements Engine {
     }
     for (const { object } of matches) await object.view.refreshColors();
     await this.follow(matches.map(({ object }) => object));
-    this.changed();
+    await this.changed();
   }
 
   async label(selection: string, parts: readonly LabelPart[]): Promise<number> {
@@ -2161,7 +2781,7 @@ export class MolstarEngine implements Engine {
       await object.view.refreshLabels();
     }
     await this.follow(matches.map(({ object }) => object));
-    this.changed();
+    await this.changed();
     return count;
   }
 
@@ -2352,7 +2972,7 @@ export class MolstarEngine implements Engine {
     }
     // Their values look like the labels.
     if (name === undefined) await this.drawMeasurements();
-    this.changed();
+    await this.changed();
   }
 
   drawing(name?: string): DrawingOptions {
@@ -2375,7 +2995,7 @@ export class MolstarEngine implements Engine {
       throw new EngineError('no-unit-cell', `There is no unit cell for ${names}: not a crystal.`);
     }
     for (const { view } of able) await view.setUnitCell(visible);
-    this.changed();
+    await this.changed();
   }
 
   // ── Selections ───────────────────────────────────────────────────────────
@@ -2515,7 +3135,12 @@ export class MolstarEngine implements Engine {
   }
 
   view(): ViewState {
-    return { ...this.viewOptions, clipping: this.rig.clipping() };
+    return {
+      ...this.viewOptions,
+      clipping: this.rig.clipping(),
+      fieldLegend: this.fieldLegend(),
+      hollowsLegend: this.hollowsLegend(),
+    };
   }
 
   async configure(change: Partial<ViewOptions>): Promise<void> {
@@ -2543,6 +3168,12 @@ export class MolstarEngine implements Engine {
       this.setHighlightColor();
     }
     this.shade(this.viewOptions);
+    if (change.art) this.stage.setArt(change.art);
+    if (Object.keys(change).some((key) => key in DEFAULT_LENS)) this.focusLens();
+    if (Object.keys(change).some((key) => key in DEFAULT_LAMP)) await this.drawLamps();
+    if (change.fieldSpeed !== undefined) this.stage.setFlowSpeed(change.fieldSpeed);
+    if (change.field !== undefined) await this.drawField();
+    if (Object.keys(change).some((key) => key in DEFAULT_HOLLOWS)) await this.drawHollows();
     if (change.mouseMode !== undefined) this.controls.setMode(mouseMode);
     this.events.emit('view', this.view());
     await this.applyFinish(this.viewOptions);
@@ -2580,6 +3211,8 @@ export class MolstarEngine implements Engine {
     }
     await this.drawMeasurements(isLight(background));
     await this.maps.draw(isLight(background));
+    this.placeField(isLight(background));
+    this.placeHollows(isLight(background));
   }
 
   /** White stands out on dark backgrounds, and black on light ones. */
@@ -2620,51 +3253,38 @@ export class MolstarEngine implements Engine {
     height,
     shadows,
   }: CaptureOptions = {}): Promise<CapturedImage> {
-    const helper = this.screenshots();
-    const { axes } = this.canvas().props.camera.helper;
-    const { resolution } = helper.values;
-    const size = sizeOf(this.canvas().webgl.gl, width, height);
+    this.preparePictures();
+    const size = sizeOf(this.stage.size, width, height);
     const { opaquePictures, background: usual } = this.viewOptions;
     const transparent = background === 'transparent' || (!background && !opaquePictures);
     const wanted = typeof background === 'number' ? background : usual;
-    helper.behaviors.values.next({
-      ...helper.values,
-      axes,
-      transparent,
-      resolution: { name: 'custom', params: size },
-    });
     const { clientWidth, clientHeight } = this.host;
     const scale = Math.min(size.width / clientWidth, size.height / clientHeight);
     const change = { background: wanted, shadows: shadows ?? this.viewOptions.shadows };
-    try {
-      return await this.posing(change, async () => {
-        const response = await fetch(await helper.getImageDataUri());
-        const enabled = [...this.loaded.values()].filter((object) => object.enabled);
-        const light = isLight(wanted);
-        const lines = interactionLegend(this.interactionsOn(light));
-        const maps = densityLegend(this.maps.summaries(light));
-        const legends = [
-          ...legendsFor(enabled, light),
-          ...(lines ? [lines] : []),
-          ...(maps ? [maps] : []),
-        ];
-        return { image: await response.blob(), legends, light, scale };
-      });
-    } finally {
-      helper.behaviors.values.next({ ...helper.values, resolution, transparent: false });
-    }
+    return this.posing(change, async () => {
+      const image = await this.stage.picture(size, { transparent });
+      const enabled = [...this.loaded.values()].filter((object) => object.enabled);
+      const light = isLight(wanted);
+      const lines = interactionLegend(this.interactionsOn(light));
+      const maps = densityLegend(this.maps.summaries(light));
+      const field = this.fieldLegend(light);
+      const hollows = this.hollowsLegend(light);
+      const legends = [
+        ...legendsFor(enabled, light),
+        ...(lines ? [lines] : []),
+        ...(maps ? [maps] : []),
+        ...(field ? [field] : []),
+        ...(hollows ? [hollows] : []),
+      ];
+      return { image, legends, light, scale };
+    });
   }
 
-  private screenshots() {
-    const helper = this.plugin.helpers.viewportScreenshot;
-    if (!helper) throw new EngineError('webgl-unavailable', 'There is no 3D view to capture.');
-    if (!this.captured) {
-      this.captured = true;
-      // Pictures are taken with a camera of their own, which would forget the clipping planes.
-      const { _camera } = helper.imagePass as unknown as { _camera: Camera };
-      this.rig.overridePlanes(_camera);
-    }
-    return helper;
+  private preparePictures(): void {
+    if (this.captured) return;
+    this.captured = true;
+    // Pictures are taken with a camera of their own, which would forget the clipping planes.
+    this.rig.overridePlanes(this.stage.pictureCamera);
   }
 
   /**
@@ -2684,6 +3304,7 @@ export class MolstarEngine implements Engine {
     const { marking, renderer } = canvas.props;
     const [marks, tint] = [marking.enabled, renderer.colorMarker];
     canvas.pause(true);
+    this.glides.freeze(true);
     // Pictures show where the camera is going, not where it happens to be on the way.
     this.setView(this.getView(), 0);
     try {
@@ -2693,41 +3314,33 @@ export class MolstarEngine implements Engine {
     } finally {
       canvas.setProps({ marking: { enabled: marks }, renderer: { colorMarker: tint } });
       await wear(usual);
+      this.glides.freeze(false);
       canvas.animate();
     }
   }
 
   async film({ shot, width, height, frameRate, signal, onFrame }: FilmOptions): Promise<void> {
-    const helper = this.screenshots();
-    const { axes } = this.canvas().props.camera.helper;
-    helper.behaviors.values.next({ ...helper.values, axes, transparent: false });
+    this.preparePictures();
     const before = this.snapshot();
     try {
       await this.posing({ motion: 'still' }, async () => {
-        const pass = helper.imagePass;
-        const { multiSample, postprocessing } = pass.props;
-        const { occlusion } = this.canvas().props.postprocessing;
-        // What a single picture is given in detail would take minutes for a whole movie.
-        pass.setProps({
-          multiSample: { ...multiSample, sampleLevel: 2 },
-          postprocessing: { ...postprocessing, occlusion },
-        });
-        try {
-          const moves = this.moves(shot, frameRate);
-          const count = framesOfShot(shot, frameRate);
+        const moves = this.moves(shot, frameRate);
+        const round = shot.kind === 'movement' ? shot.seconds : undefined;
+        if (round !== undefined) await this.startMovements();
+        const count = framesOfShot(shot, frameRate);
+        await this.stage.film({ width, height }, async (frame) => {
           for (let index = 0; index < count; index++) {
             signal.throwIfAborted();
             await moves(index);
-            this.canvas().commit(true);
-            const job = Task.create('Film', (runtime) => pass.getImageData(runtime, width, height));
-            const { data } = await this.plugin.runTask(job);
-            await onFrame({ pixels: data as Uint8ClampedArray<ArrayBuffer>, index, count });
+            if (index > 0) {
+              this.glides.step(1 / frameRate, round);
+              this.stage.stepFlow(1 / frameRate, count / frameRate);
+            }
+            await onFrame({ pixels: await frame(), index, count });
             // Let the page say how far it is, and hear that someone wants to stop.
             await new Promise((resolve) => setTimeout(resolve));
           }
-        } finally {
-          pass.setProps({ multiSample });
-        }
+        });
       });
     } finally {
       await this.restore(before, { camera: false });
@@ -2736,9 +3349,27 @@ export class MolstarEngine implements Engine {
     }
   }
 
+  /** For a movie of nothing but movements. It starts where they do. */
+  private async startMovements(): Promise<void> {
+    const all = [...this.loaded.values()].filter(({ enabled, path }) => enabled && path);
+    if (all.length === 0 || !this.stage.glides) {
+      throw new EngineError(
+        'unknown-state',
+        'Nothing that is shown moves. Make a movement with morph.',
+      );
+    }
+    for (const object of all) {
+      object.moving = true;
+      delete object.place;
+    }
+    await this.settle();
+    this.glides.rewind();
+  }
+
   /** Something that puts the camera where it has to be for a picture of `shot`. */
   private moves(shot: Shot, frameRate: number): (index: number) => Promise<void> {
     const start = this.getView();
+    if (shot.kind === 'movement') return async () => {};
     if (shot.kind !== 'scenes') {
       const count = framesOfShot(shot, frameRate);
       // The last picture is just before the first, so that the movie can go on from there.
@@ -2943,6 +3574,7 @@ export class MolstarEngine implements Engine {
     this.loaded.clear();
     this.held.clear();
     this.sequenced.clear();
+    this.stage.dispose();
     this.plugin.dispose();
   }
 
@@ -2989,6 +3621,14 @@ export class MolstarEngine implements Engine {
       drawing,
       finishOf(this.viewOptions),
     );
+    if (source.path) {
+      const { arriving, leaving } = source.path;
+      const share = (state - 1) / (source.states - 1);
+      view.setVisitors([
+        { atoms: atomsFlagged(structure, arriving), clear: 1 - presenceAt(share) },
+        { atoms: atomsFlagged(structure, leaving), clear: 1 - presenceAt(1 - share) },
+      ]);
+    }
     await view.setLight(this.isLight());
     const summary = summarize(structure, classes, kept === null);
     return { state, assembly, kept, matrix, assigned, structure, classes, summary, view };
@@ -3051,6 +3691,7 @@ export class MolstarEngine implements Engine {
     const next = { ...object, data, trajectory, poses, ...drawn, shown, parts, others: [] };
     const others = object.allStates ? await this.drawOthers(next) : [];
     this.loaded.set(object.name, { ...next, others });
+    this.glides.arrived({ id: object.id, state });
     for (const view of viewsOf(object)) await view.remove();
     await this.contacts.refresh(object.id);
     await this.settle();
@@ -3062,7 +3703,7 @@ export class MolstarEngine implements Engine {
    */
   private async dress(
     { name, states }: Source,
-    from: Pick<LoadedObject, 'structure' | 'view' | 'shown'>,
+    from: Pick<LoadedObject, 'structure' | 'shown'> & { readonly view: Pick<ObjectView, 'shown'> },
     to: Drawn,
     matches: Matches,
     /** Atoms that are new are drawn like these. */
@@ -3223,26 +3864,35 @@ export class MolstarEngine implements Engine {
     this.highlight(found);
   }
 
-  private click(event: ClickEvent, host: HTMLElement): void {
+  private async click(event: ClickEvent, host: HTMLElement): Promise<void> {
+    const time = performance.now();
     let { loci } = event.current;
-    if (isEmptyLoci(loci) && event.page) loci = lookAgain(this.canvas(), event.page);
+    if (isEmptyLoci(loci) && event.page) loci = await this.stage.lookAgain(event.page);
     const found = this.atomsAt(loci);
     // The axes and the unit cell can be hit as well, and mean nothing.
     if (!found && !isEmptyLoci(loci)) return;
     const atom = found && this.describe(found);
     const selected = found !== null && this.named.isActive(found.object.name, found.atoms);
-    const pick = toPick(event, this.lastClick, host.getBoundingClientRect());
+    const pick = toPick(event, this.lastClick, host.getBoundingClientRect(), time);
     this.lastClick = pick.double ? null : event;
     this.events.emit('pick', { ...pick, atom, selected });
   }
 
-  private canvas() {
-    const canvas = this.plugin.canvas3d;
-    if (!canvas) throw new EngineError('webgl-unavailable', 'The 3D view isn’t running.');
-    return canvas;
+  private canvas(): StageCanvas {
+    return this.stage.canvas;
   }
 
-  private changed(): void {
+  /** What is there or can be seen has changed. */
+  private async changed(): Promise<void> {
+    if (this.viewOptions.lens) this.focusLens();
+    await this.drawLamps();
+    await this.moveAll();
+    await this.drawField();
+    await this.drawHollows();
+    this.announce();
+  }
+
+  private announce(): void {
     for (const name of this.sequenced.keys()) {
       if (!this.loaded.has(name)) this.sequenced.delete(name);
     }
@@ -3254,6 +3904,19 @@ export class MolstarEngine implements Engine {
     this.events.emit('comparison', this.comparison());
     this.selectionsChanged();
   }
+}
+
+/** Whether lines that were found for `a` are right for `b` too. */
+function isSameField(
+  a: { readonly structures: readonly Structure[]; readonly near: readonly Atoms[] | null },
+  b: typeof a,
+): boolean {
+  if (a.structures.length !== b.structures.length || a.near?.length !== b.near?.length)
+    return false;
+  return (
+    a.structures.every((structure, i) => structure === b.structures[i]) &&
+    (a.near ?? []).every((atoms, i) => Atoms.areEqual(atoms, b.near![i]!))
+  );
 }
 
 /** Work out the potential around `structure`, for its own atoms. */
@@ -3329,6 +3992,13 @@ function checkApart(moving: Match, still: Match): void {
   );
 }
 
+/** Atoms by their numbers in the model. */
+function numbersOf(atoms: Atoms): number[] {
+  const numbers: number[] = [];
+  Atoms.forEachLocation(atoms, ({ element }) => void numbers.push(element));
+  return numbers;
+}
+
 function checkState({ name, states }: Source, state: number): void {
   if (Number.isInteger(state) && state >= 1 && state <= states) return;
   const has = states === 1 ? 'only one state' : `states 1 to ${states}`;
@@ -3345,15 +4015,14 @@ function framesOfShot(shot: Shot, frameRate: number): number {
 }
 
 function sizeOf(
-  view: { readonly drawingBufferWidth: number; readonly drawingBufferHeight: number },
+  view: Size,
   width: number | undefined,
   height: number | undefined,
 ): { width: number; height: number } {
-  const { drawingBufferWidth, drawingBufferHeight } = view;
-  const shape = drawingBufferWidth / drawingBufferHeight;
+  const shape = view.width / view.height;
   const size = {
-    width: Math.round(width ?? (height === undefined ? drawingBufferWidth : height * shape)),
-    height: Math.round(height ?? (width === undefined ? drawingBufferHeight : width / shape)),
+    width: Math.round(width ?? (height === undefined ? view.width : height * shape)),
+    height: Math.round(height ?? (width === undefined ? view.height : width / shape)),
   };
   if (Math.max(size.width, size.height) <= LARGEST_PICTURE) return size;
   throw new EngineError(

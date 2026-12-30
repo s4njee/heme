@@ -23,6 +23,13 @@ const selection = { name: 'selection' } as const;
 const MOST_LINES = 200;
 /** Each state becomes an object, with a row in the panel. */
 const MOST_STATES = 100;
+/** Between two shapes. More take longer to draw, and nobody sees a difference. */
+const USUAL_STEPS = 11;
+const MOST_STEPS = 41;
+
+/** Whether someone asked their computer for less movement. They can still start it. */
+const wantsStillness = () =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** PyMOL's own names for measurements that weren't given one. */
 const STEMS: Readonly<Record<MeasurementKind, string>> = {
@@ -135,7 +142,9 @@ type StructureCommand = Extract<
   | 'dihedral'
   | 'align'
   | 'super'
+  | 'morph'
   | 'pair_fit'
+  | 'morph'
   | 'intra_fit'
   | 'rmsf'
   | 'rms'
@@ -232,6 +241,48 @@ export const STRUCTURE_COMMANDS: Pick<Registry, StructureCommand> = {
       progress('Aligning…');
       const result = await view.superpose(mobile, target, { by: 'structure' });
       return describeComparison(result, view.comparison());
+    },
+  },
+  morph: {
+    name: 'morph',
+    summary: `Make an object that moves from one shape of a molecule to another. What lies between the two is calculated, and wasn’t measured. PyMOL’s takes other things.
+  start, end: the same molecule in two shapes
+  states: how many to calculate, both ends included, from 3 to ${MOST_STEPS}`,
+    example: 'morph breathing, 4hhb, 2dn1',
+    params: [
+      { name: 'name', required: true },
+      { name: 'start', required: true, kind: 'selection' },
+      { name: 'end', required: true, kind: 'selection' },
+      { name: 'states' },
+    ],
+    async run({ engine, progress }, { name, start, end, states: text }) {
+      const states = text === undefined ? USUAL_STEPS : parseNumber(text, 'states');
+      if (!(Number.isInteger(states) && states >= 3 && states <= MOST_STEPS)) {
+        throw new CommandError(`states goes from 3 to ${MOST_STEPS}.`);
+      }
+      const view = await engine();
+      progress('Working out the way from one to the other…');
+      const made = await view.morph(objectName(name), start, end, states);
+      const glides = view.canGlide(made.name);
+      if (glides && !wantsStillness()) {
+        progress('Drawing the shapes in between…');
+        await view.setMoving(made.name, true);
+      }
+      const { chains, leftOut, arriving, leaving, rmsd, farthest } = made;
+      return [
+        `Made ${made.name}, from ${made.from} to ${made.to}: ${count(chains, 'chain')}, whose backbone goes ${rmsd.toFixed(1)} Å (RMSD) and at most ${farthest.toFixed(1)} Å.`,
+        leftOut > 0 ? `${count(leftOut, 'chain')} without a partner stayed out.` : '',
+        arriving.length > 0
+          ? `On the way, ${arriving.join(' and ')} appears where ${made.to} has it.`
+          : '',
+        leaving.length > 0
+          ? `On the way, ${leaving.join(' and ')} fades, since ${made.to} has none.`
+          : '',
+        'The shapes in between are calculated. Nobody has measured them.',
+        glides ? '' : 'Mol* shows them one by one. Heme’s own renderer moves smoothly.',
+      ]
+        .filter(Boolean)
+        .join(' ');
     },
   },
   pair_fit: {

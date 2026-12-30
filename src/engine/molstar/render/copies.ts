@@ -1,7 +1,7 @@
 import { SortedArray } from 'molstar/lib/mol-data/int';
 import { hashFnv32a } from 'molstar/lib/mol-data/util';
 import { CustomProperties } from 'molstar/lib/mol-model/custom-property';
-import { type ElementIndex, type Model, Structure, Unit } from 'molstar/lib/mol-model/structure';
+import { type ElementIndex, Model, Structure, Unit } from 'molstar/lib/mol-model/structure';
 import type { Trajectory } from 'molstar/lib/mol-model/structure/trajectory';
 import {
   PluginStateObject as SO,
@@ -12,7 +12,7 @@ import type { Mat4 } from 'molstar/lib/mol-math/linear-algebra';
 import { UUID } from 'molstar/lib/mol-util';
 import { ParamDefinition as PD } from 'molstar/lib/mol-util/param-definition';
 import type { Flags } from '../structure/flags';
-import { linkLike } from '../structure/links';
+import { bind, type Link, linkLike } from '../structure/links';
 import { predictLike } from '../structure/residues';
 
 /**
@@ -77,6 +77,35 @@ export function changedTrajectory(
         return made;
       });
     },
+  };
+}
+
+/** The states of a path as models that differ in nothing but where their atoms are. */
+export function trajectoryAlong(
+  model: Model,
+  links: readonly Link[],
+  places: readonly Float32Array[],
+): Trajectory {
+  const total = model.atomicHierarchy.atoms._rowCount;
+  const frames = places.map((place, index) => {
+    const axis = (k: number) => Float32Array.from({ length: total }, (_, i) => place[3 * i + k]!);
+    const frame: Model = {
+      ...copyModel(model),
+      modelNum: index + 1,
+      atomicConformation: {
+        ...model.atomicConformation,
+        ...{ id: UUID.create22(), x: axis(0), y: axis(1), z: axis(2) },
+      },
+    };
+    Model.TrajectoryInfo.set(frame, { index, size: places.length });
+    return frame;
+  });
+  bind(frames, links);
+  return {
+    duration: frames.length,
+    frameCount: frames.length,
+    representative: frames[0]!,
+    getFrameAtIndex: (index) => frames[index]!,
   };
 }
 

@@ -18,6 +18,8 @@ import {
   readMaps,
   valuesAt,
 } from './structure/density';
+import { LOWEST, type MistCells, type MistJob } from './structure/mist';
+import type { MistWanted } from './render/stage';
 
 /** One map as it is drawn. */
 interface DensitySet {
@@ -51,6 +53,9 @@ interface Tools {
   /** Returns a reference to what was drawn. */
   draw(contour: Contour, place: Mat4 | null, color: Rgb): Promise<string>;
   discard(ref: string): Promise<void>;
+  /** Null where mist can't be drawn. */
+  readonly mist: ((job: MistJob) => Promise<MistCells | null>) | null;
+  setMists(mists: readonly MistWanted[]): void;
 }
 
 /** In σ. A cryo-EM map without a recommended level starts higher, as most of its box is empty. */
@@ -69,6 +74,8 @@ export class Densities {
   private sets: readonly DensitySet[] = [];
   /** What is on screen, by everything that it depends on. */
   private readonly shapes = new Map<string, string>();
+  /** The same for mist, which may turn out to hold nothing. */
+  private readonly mists = new Map<string, MistWanted | null>();
   private readonly numbers = new WeakMap<DensityMap, number>();
   private lastNumber = 0;
   /** Done once everything is drawn as it should be. */
@@ -233,6 +240,8 @@ export class Densities {
 
   private async redraw(light: boolean): Promise<void> {
     const wanted = new Map<string, () => Promise<string>>();
+    const mists = new Map<string, () => Promise<MistWanted | null>>();
+    const { mist } = this.tools;
     const objects = this.tools.objects();
     for (const one of this.sets) {
       const object = objects.find(({ id }) => id === one.object);
@@ -244,9 +253,18 @@ export class Densities {
         const around = radius === null ? null : atoms;
         // Which atoms they are goes with the map: every download is read anew.
         const key = JSON.stringify([this.numberOf(map), level, radius, style, place, color]);
-        const job = { map, level, around, radius: radius ?? 0, style };
+        const job = { map, level, around, radius: radius ?? 0 };
+        if (style === 'mist' && mist) {
+          mists.set(key, async () => {
+            const cells = await mist(job);
+            return cells && mistFrom(cells, place, color, radius);
+          });
+          return;
+        }
+        // Where there is no mist, a whole map is a surface and the rest is mesh, as usual.
+        const instead = style === 'mist' ? (radius === null ? 'surface' : 'mesh') : style;
         wanted.set(key, async () => {
-          const contour = await this.tools.contour(job);
+          const contour = await this.tools.contour({ ...job, style: instead });
           checkSize(contour);
           return this.tools.draw(contour, place, color);
         });
@@ -258,6 +276,17 @@ export class Densities {
         .filter(([key]) => !this.shapes.has(key))
         .map(async ([key, make]) => [key, await make()] as const),
     );
+    const misty = await Promise.all(
+      [...mists]
+        .filter(([key]) => !this.mists.has(key))
+        .map(async ([key, make]) => [key, await make()] as const),
+    );
+    for (const [key, one] of misty) this.mists.set(key, one);
+    const gone = [...this.mists.keys()].filter((key) => !mists.has(key));
+    for (const key of gone) this.mists.delete(key);
+    if (misty.length > 0 || gone.length > 0) {
+      this.tools.setMists([...this.mists.values()].filter((one) => one !== null));
+    }
     for (const [key, ref] of made) this.shapes.set(key, ref);
     for (const [key, ref] of [...this.shapes]) {
       if (wanted.has(key)) continue;
@@ -282,6 +311,29 @@ export class Densities {
     this.numbers.set(map, ++this.lastNumber);
     return this.lastNumber;
   }
+}
+
+/** Mist around a few atoms has to be thicker to be seen than that of a whole map. */
+function mistFrom(
+  { cells, size, toSpace, highest, sphere }: MistCells,
+  place: Mat4 | null,
+  color: Rgb,
+  radius: number | null,
+): MistWanted {
+  const at = Mat4.fromArray(Mat4(), toSpace as number[], 0);
+  if (place) Mat4.mul(at, place, at);
+  const [x, y, z, reach] = sphere;
+  const middle = Vec3.create(x, y, z);
+  if (place) Vec3.transformMat4(middle, middle, place);
+  return {
+    cells,
+    size,
+    toScene: at,
+    level: (1 - LOWEST) / (highest - LOWEST),
+    thickness: radius === null ? Math.max(0.03, Math.min(0.7, 8 / reach)) : 0.75,
+    color: [(color >> 16) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255],
+    sphere: [middle[0]!, middle[1]!, middle[2]!, reach],
+  };
 }
 
 const differenceOf = (name: string) => `${name}_diff`;

@@ -43,6 +43,18 @@ export const DEFAULT_SHADING = {
   shininess: 50,
 } as const satisfies Omit<Shading, 'background'>;
 
+/** Warm, like a bulb. */
+export const DEFAULT_LAMP = { lamp: 'auto', lampColor: 0xffb469, lampBrightness: 1 } as const;
+
+export const DEFAULT_LENS = { lens: 'auto', lensBlur: 1 } as const;
+
+/** Mol* can't draw either of them, so there they are off until someone asks. */
+export const UNLIT = { lamp: '', lens: '' } as const;
+
+export const DEFAULT_FIELD = { field: '', fieldSpeed: 1 } as const;
+
+export const DEFAULT_HOLLOWS = { hollows: '', hollowWidth: 28 } as const;
+
 export function finishOf({ look, specular, shininess, background }: Shading): Finish {
   // How wide a bright spot is, going from the exponent that PyMOL has to what Mol* asks for.
   const sharpest = Math.sqrt(2 / (shininess + 2));

@@ -399,8 +399,9 @@ export const SESSION_COMMANDS: Pick<Registry, SessionCommand> = {
         );
       }
       const format = FORMATS[ending as keyof typeof FORMATS];
-      download(name, view.exportAtoms(selection ?? '', format));
-      return `Saved ${name}, with ${count(view.count(selection ?? ''), 'atom')}.`;
+      const file = view.exportAtoms(selection ?? '', format);
+      download(name, file.text);
+      return `Saved ${name}, with ${count(file.count, 'atom')}.`;
     },
   },
 };

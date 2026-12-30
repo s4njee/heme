@@ -1,6 +1,9 @@
-import { createEffect, createSignal, lazy, onSettled, Show } from 'solid-js';
+import { createEffect, createSignal, Errored, lazy, Loading, onSettled, Show } from 'solid-js';
+import { again } from '../files';
 import { AppContext, createApp } from '../state/app';
+import { problemOf } from './analysis/asked';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
+import { LearnNote } from './learn/LearnNote';
 import { Walkthrough } from './learn/Walkthrough';
 import { Console } from './Console';
 import { ContextMenu } from './ContextMenu';
@@ -17,7 +20,7 @@ import { Viewport } from './Viewport';
 import { read, remember } from '../state/preferences';
 
 /** The learning content is a chunk of its own: it is large, and not everyone opens it. */
-const LearnPanel = lazy(() => import('./learn/LearnPanel'), { export: 'LearnPanel' });
+const LearnPanel = lazy(() => again(() => import('./learn/LearnPanel')), { export: 'LearnPanel' });
 
 const WALKED = 'walkthrough';
 
@@ -121,7 +124,15 @@ export function Shell() {
               </Show>
             </div>
             <Show when={app.analysis()}>{(shown) => <AnalysisPanel shown={shown()} />}</Show>
-            <Show when={app.learning()}>{(shown) => <LearnPanel shown={shown()} />}</Show>
+            <Show when={app.learning()}>
+              {(shown) => (
+                <Errored fallback={(error) => <LearnNote alert text={problemOf(error())} />}>
+                  <Loading fallback={<LearnNote text="Loading…" />}>
+                    <LearnPanel shown={shown()} />
+                  </Loading>
+                </Errored>
+              )}
+            </Show>
           </div>
           <StatusBar />
         </main>

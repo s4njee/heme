@@ -118,6 +118,18 @@ describe('captions', () => {
     );
   });
 
+  it('say what field lines are', () => {
+    const figure = { objects: [], interactions: [], measurements: [] };
+    expect(captionOf(figure)).not.toContain('electric field');
+    expect(captionOf({ ...figure, field: true })).toContain('estimated by Coulomb’s law');
+  });
+
+  it('say what glowing mist in hollows is', () => {
+    const figure = { objects: [], interactions: [], measurements: [] };
+    expect(captionOf(figure)).not.toContain('mist');
+    expect(captionOf({ ...figure, hollows: true })).toContain('coloured by width');
+  });
+
   it('name each of several structures', () => {
     const [mine, other] = [layer({ polymer: 'all' }), layer({ ligands: ['CA', 'ZN'] })];
     const none = { pdb: '', citation: null };
@@ -176,9 +188,13 @@ function setup(more: Partial<CommandContext> = {}) {
     ...{ image: new Blob(), legends: [], light: false, scale: 1 },
   }));
   const configure = vi.fn(async () => {});
+  const lamps = vi.fn(() => ({ count: 4, most: 8, light: true }));
+  const field = vi.fn(() => ({ lines: 120, drawn: true }));
+  const hollows = vi.fn(() => ({ volumes: [7641, 812], drawn: true }));
   const engine = {
-    ...{ film, captureImage, configure },
+    ...{ film, captureImage, configure, lamps, field, hollows },
     objects: () => [{ ...HEMOGLOBIN, enabled: true }],
+    count: (selection: string) => (selection.includes('XYZ') ? 0 : 43),
     view: () => ({ legend: true }),
     appearance: () => [layer({ polymer: 'all' })],
     origin: () => ({ pdb: '4HHB', citation: FERMI }),
@@ -195,7 +211,20 @@ function setup(more: Partial<CommandContext> = {}) {
   const log: LogEntry[] = [];
   const bus = new CommandBus(context, { onLog: (entry) => log.push(entry), onPending: () => {} });
   return {
-    ...{ bus, context, film, captureImage, configure, save, download, createEncoder, encoder },
+    ...{
+      bus,
+      context,
+      film,
+      captureImage,
+      configure,
+      lamps,
+      field,
+      hollows,
+      save,
+      download,
+      createEncoder,
+      encoder,
+    },
     last: () => log.at(-1)!.text,
     shot: () => film.mock.calls.at(-1)![0].shot,
   };
@@ -284,6 +313,105 @@ describe('looks and texts', () => {
     await bus.run('set ray_trace_mode, 2');
     expect(configure).toHaveBeenLastCalledWith({ look: 'lines' });
     expect(await bus.run('set ray_trace_mode, 7')).toBe(false);
+  });
+
+  it('gives the picture a look with a ground to go with it', async () => {
+    const { bus, context, configure, lamps, last } = setup();
+    await bus.run('look neon');
+    expect(configure).toHaveBeenLastCalledWith({ art: 'neon', background: 0x07060c });
+    await bus.run('look off');
+    expect(configure).toHaveBeenLastCalledWith({ art: 'none', background: context.background });
+    expect(await bus.run('look neno')).toBe(false);
+    expect(last()).toContain('Did you mean “neon”?');
+
+    lamps.mockReturnValue({ count: 0, most: 8, light: false });
+    expect(await bus.run('look glass')).toBe(true);
+    expect(last()).toContain('Heme’s own renderer');
+  });
+
+  it('focuses a lens on something, if it is there', async () => {
+    const { bus, configure, lamps, last } = setup();
+    await bus.run('lens');
+    expect(configure).toHaveBeenLastCalledWith({ lens: 'on' });
+    await bus.run('lens resn HEM');
+    expect(configure).toHaveBeenLastCalledWith({ lens: 'resn HEM' });
+    await bus.run('lens off');
+    expect(configure).toHaveBeenLastCalledWith({ lens: '' });
+    expect(await bus.run('lens resn XYZ')).toBe(false);
+    expect(last()).toBe('Nothing matches “resn XYZ”.');
+
+    lamps.mockReturnValue({ count: 0, most: 8, light: false });
+    await bus.run('lens');
+    expect(last()).toContain('Heme’s own renderer');
+  });
+
+  it('draws field lines, or says why there are none', async () => {
+    const { bus, configure, field, last } = setup();
+    expect(await bus.run('field')).toBe(true);
+    expect(configure).toHaveBeenLastCalledWith({ field: 'on' });
+    expect(last()).toBe('Drew 120 field lines.');
+    await bus.run('field resn HEM');
+    expect(configure).toHaveBeenLastCalledWith({ field: 'resn HEM' });
+    await bus.run('field off');
+    expect(configure).toHaveBeenLastCalledWith({ field: '' });
+    await bus.run('set field_speed, 0');
+    expect(configure).toHaveBeenLastCalledWith({ fieldSpeed: 0 });
+    expect(await bus.run('field resn XYZ')).toBe(false);
+    expect(last()).toBe('Nothing matches “resn XYZ”.');
+
+    field.mockReturnValue({ lines: 0, drawn: true });
+    expect(await bus.run('field')).toBe(false);
+    expect(last()).toContain('nothing here has charged groups');
+    expect(configure).toHaveBeenLastCalledWith({ field: '' });
+
+    field.mockReturnValue({ lines: 0, drawn: false });
+    expect(await bus.run('field')).toBe(true);
+    expect(last()).toContain('Heme’s own renderer');
+  });
+
+  it('fills hollows, or says why there are none', async () => {
+    const { bus, configure, hollows, last } = setup();
+    expect(await bus.run('hollows')).toBe(true);
+    expect(configure).toHaveBeenLastCalledWith({ hollows: 'on' });
+    expect(last()).toBe('Filled 2 hollows. The largest is about 7,600 Å³.');
+    hollows.mockReturnValueOnce({ volumes: [812], drawn: true });
+    await bus.run('hollows resn HEM');
+    expect(configure).toHaveBeenLastCalledWith({ hollows: 'resn HEM' });
+    expect(last()).toBe('Filled one hollow of about 810 Å³.');
+    await bus.run('hollows off');
+    expect(configure).toHaveBeenLastCalledWith({ hollows: '' });
+    await bus.run('set hollow_width, 50');
+    expect(configure).toHaveBeenLastCalledWith({ hollowWidth: 50 });
+    expect(await bus.run('set hollow_width, 5')).toBe(false);
+    expect(await bus.run('hollows resn XYZ')).toBe(false);
+    expect(last()).toBe('Nothing matches “resn XYZ”.');
+
+    hollows.mockReturnValue({ volumes: [], drawn: true });
+    expect(await bus.run('hollows resn HEM')).toBe(false);
+    expect(last()).toBe('There are no hollows near “resn HEM”.');
+    expect(configure).toHaveBeenLastCalledWith({ hollows: '' });
+
+    hollows.mockReturnValue({ volumes: [], drawn: false });
+    expect(await bus.run('hollows')).toBe(true);
+    expect(last()).toContain('Heme’s own renderer');
+  });
+
+  it('puts lamps into the scene, and says what can be seen of them', async () => {
+    const { bus, configure, lamps, last } = setup();
+    expect(await bus.run('lamp')).toBe(true);
+    expect(last()).toBe('4 lamps are on.');
+    expect(configure).toHaveBeenLastCalledWith({ lamp: 'on' });
+
+    lamps.mockReturnValue({ count: 1, most: 8, light: false });
+    await bus.run('lamp resn HEM and chain A');
+    expect(last()).toContain('only be seen with Heme’s own renderer');
+    expect(configure).toHaveBeenLastCalledWith({ lamp: 'resn HEM and chain A' });
+
+    lamps.mockReturnValue({ count: 0, most: 8, light: true });
+    expect(await bus.run('lamp')).toBe(false);
+    expect(configure).toHaveBeenCalledTimes(2);
+    await bus.run('lamp off');
+    expect(configure).toHaveBeenLastCalledWith({ lamp: '' });
   });
 
   it('are written into the log', async () => {

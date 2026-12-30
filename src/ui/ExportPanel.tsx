@@ -102,6 +102,13 @@ function PictureOptions(props: { view: ViewState }) {
     const chosen = SIZES[size()];
     return 'cm' in chosen ? chosen.cm : null;
   };
+  /** These take our own renderer, so turning one on brings that in. */
+  const turn = (name: 'lamp' | 'lens' | 'field' | 'hollows', on: boolean) => {
+    // Back to what it was at first. For lamps, asking lets small ligands shine as well.
+    const how = name === 'lens' ? 'auto' : 'on';
+    const command = { name, args: { selection: on ? how : 'off' } } as const;
+    void (on ? app.doInOurs(command) : app.do(command));
+  };
   const lighting = () =>
     LIGHTING_NAMES.find((name) =>
       Object.entries(LIGHTINGS[name].options).every(
@@ -175,6 +182,66 @@ function PictureOptions(props: { view: ViewState }) {
           max={100}
           disabled={props.view.specular === 0}
         />
+        <Toggle
+          label="Light from the ligand"
+          on={props.view.lamp !== ''}
+          onChange={(on) => turn('lamp', on)}
+        />
+        <Show when={props.view.lamp !== ''}>
+          <LightSlider
+            name="lampBrightness"
+            label="Lamp"
+            value={props.view.lampBrightness}
+            max={3}
+          />
+        </Show>
+        <Toggle
+          label="Close-up lens"
+          on={props.view.lens !== ''}
+          onChange={(on) => turn('lens', on)}
+        />
+        <Show when={props.view.lens !== ''}>
+          <LightSlider name="lensBlur" label="Blur" value={props.view.lensBlur} max={3} />
+        </Show>
+        <Toggle
+          label="Electric field lines"
+          on={props.view.field !== ''}
+          onChange={(on) => turn('field', on)}
+        />
+        <Show when={props.view.field !== ''}>
+          <LightSlider name="fieldSpeed" label="Sparks" value={props.view.fieldSpeed} max={3} />
+        </Show>
+        <Toggle
+          label="Channels and pockets"
+          on={props.view.hollows !== ''}
+          onChange={(on) => turn('hollows', on)}
+        />
+        <Show when={props.view.hollows !== ''}>
+          {/* Looking for hollows takes a moment, so it waits until the slider is let go. */}
+          <label class="slider">
+            <span>Widest</span>
+            <input
+              type="range"
+              min="8"
+              max="100"
+              step="2"
+              value={props.view.hollowWidth}
+              onChange={(event) => set('hollow_width', event.currentTarget.value)}
+            />
+            <span class="options-value">{props.view.hollowWidth} Å</span>
+          </label>
+        </Show>
+        <Show
+          when={
+            (props.view.lamp || props.view.lens || props.view.field || props.view.hollows) &&
+            app.renderer().name !== 'heme'
+          }
+        >
+          <p>Only Heme’s own renderer can show all of this. {app.renderer().trouble}</p>
+          <Show when={!app.renderer().trouble}>
+            <Button onClick={() => app.drawWith('heme')}>Use Heme’s renderer</Button>
+          </Show>
+        </Show>
       </section>
 
       <section aria-label="Picture">
@@ -220,8 +287,16 @@ function PictureOptions(props: { view: ViewState }) {
   );
 }
 
+/** Settings with another name than the option they change. */
+const SETTING: Readonly<Record<string, string>> = {
+  lampBrightness: 'lamp_brightness',
+  lensBlur: 'lens_blur',
+  fieldSpeed: 'field_speed',
+};
+
 function LightSlider(props: {
-  name: 'ambient' | 'direct' | 'specular' | 'shininess';
+  name:
+    'ambient' | 'direct' | 'specular' | 'shininess' | 'lampBrightness' | 'lensBlur' | 'fieldSpeed';
   label: string;
   value: number;
   max?: number;
@@ -245,7 +320,7 @@ function LightSlider(props: {
         }}
         onChange={(event) => {
           const { value } = event.currentTarget;
-          void app.do({ name: 'set', args: { name: props.name, value } });
+          void app.do({ name: 'set', args: { name: SETTING[props.name] ?? props.name, value } });
         }}
       />
       <span class="options-value">{Math.round((props.value / max()) * 100)}%</span>
@@ -255,11 +330,17 @@ function LightSlider(props: {
 
 // ── Movies ───────────────────────────────────────────────────────────────────
 
-const KIND_LABELS = { turntable: 'Turn', rock: 'Rock', scenes: 'Scenes' } as const;
+const KIND_LABELS = {
+  turntable: 'Turn',
+  rock: 'Rock',
+  scenes: 'Scenes',
+  movement: 'Move',
+} as const;
 const KIND_SUMMARIES = {
   turntable: 'Once around. It ends where it starts, so it can be played in a loop.',
   rock: 'From side to side and back, to show depth.',
   scenes: 'From each stored scene to the next, in the order of the strip.',
+  movement: 'What moves goes there and back once, so it can be played in a loop. The camera stays.',
 } as const;
 
 const VIDEO_SIZES = ['1280 × 720', '1920 × 1080', '1080 × 1080'];
@@ -273,8 +354,10 @@ function MovieOptions() {
   const [format, setFormat] = createSignal<MovieFormat>('mp4');
   const [size, setSize] = createSignal(0);
   const sizes = () => (format() === 'gif' ? GIF_SIZES : VIDEO_SIZES);
-  const usual = () => ({ turntable: 8, rock: 4, scenes: app.scenes().length * 3 - 2 })[kind()];
+  const usual = () =>
+    ({ turntable: 8, rock: 4, scenes: app.scenes().length * 3 - 2, movement: 10 })[kind()];
   const seconds = () => chosenSeconds() ?? Math.max(1, usual());
+  const moves = () => app.objects().some(({ between, enabled }) => between && enabled);
   const lacksScenes = () => kind() === 'scenes' && app.scenes().length < 2;
   const film = () => {
     const [width, height] = sizes()[size()]!.split(' × ') as [string, string];
@@ -287,7 +370,10 @@ function MovieOptions() {
         <h3>What moves</h3>
         <SegmentedControl
           label="Kind of movie"
-          options={MOVIE_KINDS.map((value) => ({ value, label: KIND_LABELS[value] }))}
+          options={MOVIE_KINDS.filter((one) => one !== 'movement' || moves()).map((value) => ({
+            value,
+            label: KIND_LABELS[value],
+          }))}
           value={kind()}
           onChange={(next) => {
             setKind(next);

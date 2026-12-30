@@ -175,7 +175,8 @@ export const LABEL_POINTS = 14;
 /** What `set` can change. docs/commands.md lists them, and what PyMOL has besides. */
 export const SETTINGS: Readonly<Record<string, Setting>> = {
   state: {
-    summary: 'which model of an NMR ensemble to show, counting from 1',
+    summary:
+      'which model of an NMR ensemble to show, counting from 1. A movement can stay between two, as at 4.5',
     values: NUMBER,
     async apply(view, value, object) {
       const state = Number(value);
@@ -184,7 +185,7 @@ export const SETTINGS: Readonly<Record<string, Setting>> = {
       const able = object ? targets : targets.filter(({ states }) => state <= states);
       for (const { name } of able.length > 0 ? able : targets) await view.setState(name, state);
     },
-    read: (view, object) => ofObjects(view, object, ({ state }) => String(state)),
+    read: (view, object) => ofObjects(view, object, ({ state, place }) => String(place ?? state)),
   },
   all_states: {
     summary: 'on to draw every state at the same time, or off',
@@ -194,6 +195,23 @@ export const SETTINGS: Readonly<Record<string, Setting>> = {
       for (const { name } of targets) await view.setAllStates(name, all);
     },
     read: (view, object) => ofObjects(view, object, ({ allStates }) => onOff(allStates)),
+  },
+  moving: {
+    summary: 'on to have what morph made go there and back, over and over, or off',
+    async apply(view, value, object) {
+      const moving = parseSwitch(value);
+      const targets = chosen(view, object, ({ between }) => !!between, 'two shapes to go between');
+      for (const { name } of targets) await view.setMoving(name, moving);
+    },
+    read: (view, object) => ofObjects(view, object, ({ moving }) => onOff(!!moving)),
+  },
+  move_seconds: {
+    summary: 'how long a movement takes from one end to the other, from 0.5 to 60',
+    values: NUMBER,
+    async apply(view, value) {
+      await view.configure({ moveSeconds: between(value, 'move_seconds', 0.5, 60, ' seconds') });
+    },
+    read: (view) => String(view.view().moveSeconds),
   },
   movie_fps: {
     summary: 'how many states a second mplay shows, from 1 to 60',
@@ -293,6 +311,39 @@ export const SETTINGS: Readonly<Record<string, Setting>> = {
     (opaquePictures) => ({ opaquePictures }),
     ({ opaquePictures }) => opaquePictures,
   ),
+  lamp_brightness: {
+    summary: 'how bright the lamps are that lamp puts into the scene, from 0 to 3',
+    values: NUMBER,
+    apply: (view, value) =>
+      view.configure({ lampBrightness: between(value, 'lamp_brightness', 0, 3) }),
+    read: (view) => String(view.view().lampBrightness),
+  },
+  lamp_color: {
+    summary: 'the colour of their light',
+    values: 'color',
+    apply: (view, value, _object, colors) =>
+      view.configure({ lampColor: parseColor(value, colors) }),
+    read: (view) => toHex(view.view().lampColor),
+  },
+  lens_blur: {
+    summary: 'how much lens blurs what isn’t as far away as what is sharp, from 0 to 3',
+    values: NUMBER,
+    apply: (view, value) => view.configure({ lensBlur: between(value, 'lens_blur', 0, 3) }),
+    read: (view) => String(view.view().lensBlur),
+  },
+  field_speed: {
+    summary: 'how fast sparks go along the lines that field draws, from 0 (still) to 3',
+    values: NUMBER,
+    apply: (view, value) => view.configure({ fieldSpeed: between(value, 'field_speed', 0, 3) }),
+    read: (view) => String(view.view().fieldSpeed),
+  },
+  hollow_width: {
+    summary: 'how far apart the walls of what hollows fills may be, from 8 to 100 Å',
+    values: NUMBER,
+    apply: (view, value) =>
+      view.configure({ hollowWidth: between(value, 'hollow_width', 8, 100, ' Å') }),
+    read: (view) => String(view.view().hollowWidth),
+  },
   bg_rgb: {
     summary: 'the background, as bg_color sets it',
     values: 'color',

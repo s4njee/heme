@@ -34,3 +34,32 @@ export function prepareSession(
   });
   return { commands: recorded, problems };
 }
+
+/**
+ * Whether a session, or one of its scenes, asks for what only our renderer can show: lamps, a look,
+ * a lens, field lines, hollows, mist or something that moves. Lamps and a lens that are only there
+ * because they usually are don't count, so whoever chose Mol* keeps it.
+ */
+export function needsOurs(commands: readonly Recorded[]): boolean {
+  const on = new Set<string>();
+  const turn = (name: string, choice?: string) =>
+    choice?.trim() === 'off' ? on.delete(name) : on.add(name);
+  for (const { command } of commands) {
+    if (
+      command.name === 'lamp' ||
+      command.name === 'lens' ||
+      command.name === 'field' ||
+      command.name === 'hollows'
+    ) {
+      turn(command.name, command.args.selection);
+    } else if (command.name === 'morph') on.add(command.name);
+    else if (command.name === 'look') turn(command.name, command.args.name);
+    else if (command.name === 'density') {
+      if (command.args.style?.trim().toLowerCase() === 'mist') on.add('mist');
+    } else if (command.name === 'contour') {
+      turn('mist', command.args.style.trim().toLowerCase() === 'mist' ? 'mist' : 'off');
+    } else if (command.name === 'reinitialize') on.clear();
+    else if (command.name === 'scene' && on.size > 0) return true;
+  }
+  return on.size > 0;
+}

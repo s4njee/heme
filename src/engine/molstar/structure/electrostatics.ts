@@ -19,11 +19,11 @@ export interface PotentialJob {
 }
 
 /** In kcal·Å/(mol·e²), over the 4 of the dielectric. */
-const COULOMB = 332.06 / 4;
+export const COULOMB = 332.06 / 4;
 /** Beyond this, a single charge adds less than 0.14. */
 const REACH = 25;
 /** Potentials are felt by something of this size that rolls over the surface. */
-const PROBE = 1.4;
+export const PROBE = 1.4;
 /** For atoms inside, where a charge can be right next to the point. */
 const CLOSEST = 2;
 const DIRECTIONS = sphere(32);
@@ -84,10 +84,10 @@ export function computePotential(job: PotentialJob): Float32Array<ArrayBuffer> {
   return potentials;
 }
 
-type Point = readonly [number, number, number];
+export type Point = readonly [number, number, number];
 
 /** Finds points near another without looking at all of them. */
-class Cells {
+export class Cells {
   private readonly cells = new Map<number, number[]>();
 
   constructor(
@@ -125,7 +125,7 @@ class Cells {
 }
 
 /** Evenly spread directions. */
-function sphere(count: number): Point[] {
+export function sphere(count: number): Point[] {
   return Array.from({ length: count }, (_, i) => {
     const height = 1 - (2 * i + 1) / count;
     const across = Math.sqrt(1 - height * height);

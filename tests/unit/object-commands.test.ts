@@ -36,6 +36,7 @@ function setup() {
     order: vi.fn(),
     setEnabled: vi.fn(),
     setState: vi.fn(async () => {}),
+    canGlide: vi.fn(() => false),
     setAllStates: vi.fn(async () => {}),
     configure: vi.fn(async () => {}),
     label: vi.fn(async () => 4),

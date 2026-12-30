@@ -75,6 +75,7 @@ export interface CommandArgs extends Record<CarbonCommand, { selection?: string 
   align: { mobile: string; target: string; cutoff?: string; cycles?: string };
   super: { mobile: string; target: string };
   pair_fit: { mobile: string; target: string; more?: string };
+  morph: { name: string; start: string; end: string; states?: string };
   intra_fit: { selection: string; state?: string };
   rmsf: { selection?: string };
   rms: { mobile: string; target: string };
@@ -140,6 +141,11 @@ export interface CommandArgs extends Record<CarbonCommand, { selection?: string 
   count_atoms: { selection?: string };
   copy_image: { width?: string; height?: string; background?: string };
   lighting: { name: string };
+  lamp: { selection?: string };
+  look: { name: string };
+  lens: { selection?: string };
+  field: { selection?: string };
+  hollows: { selection?: string };
   movie: {
     filename: string;
     kind?: string;

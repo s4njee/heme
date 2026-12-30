@@ -14,7 +14,7 @@ import {
   toLink,
   write,
 } from '../../src/session/format';
-import { prepareSession } from '../../src/session/open';
+import { needsOurs, prepareSession } from '../../src/session/open';
 import { takeSession } from '../../src/session/take';
 
 const CAMERA: CameraView = {
@@ -51,6 +51,9 @@ describe('session files', () => {
     const file = await readFile(new URL('../fixtures/session-v1.heme', import.meta.url));
     const { commands, camera, files } = await fromFile(new Uint8Array(file));
     expect(commands.map(({ text }) => text)).toEqual([
+      // Nothing shone or was blurred then, unless someone asked.
+      'lamp off',
+      'lens off',
       'fetch 4hhb',
       'scene overview, store',
       'show surface, chain A',
@@ -59,7 +62,7 @@ describe('session files', () => {
       'as sticks, resn HEM',
       'scene heme, store',
     ]);
-    expect(commands[1]!.from?.radius).toBeCloseTo(37.97, 2);
+    expect(commands[3]!.from?.radius).toBeCloseTo(37.97, 2);
     expect(camera?.clipping?.near).toBeCloseTo(13.37, 2);
     expect(files).toEqual([]);
   });
@@ -68,7 +71,7 @@ describe('session files', () => {
     ['', /isn’t a session/],
     ['[]', /isn’t a session/],
     ['{"heme":1}', /isn’t a session/],
-    ['{"heme":2,"commands":[]}', /newer Heme/],
+    ['{"heme":3,"commands":[]}', /newer Heme/],
     ['{"heme":0,"commands":[]}', /isn’t a session/],
     ['{"heme":1,"commands":[3]}', /isn’t a session/],
     ['{"heme":1,"commands":[["scene a, store",[1,2]]]}', /isn’t a session/],
@@ -170,5 +173,31 @@ describe('opening', () => {
     const { commands, problems } = prepareSession(session, new FileShelf());
     expect(commands).toHaveLength(1);
     expect(problems[0]!.message).toMatch(/^frobnicate: /);
+  });
+});
+
+describe('what only our own renderer can show', () => {
+  const found = (text: string) =>
+    needsOurs(text.split('; ').map((one) => ({ command: parseCommand(one) })));
+
+  it('is found if it is still there, or there in a scene', () => {
+    expect(found('fetch 4hhb; lamp')).toBe(true);
+    expect(found('lamp resn HEM; color red')).toBe(true);
+    expect(found('lamp; scene pocket, store; lamp off')).toBe(true);
+    expect(found('fetch 4hhb; set lamp_brightness, 2')).toBe(false);
+    expect(found('lamp; lamp off; scene all, store')).toBe(false);
+    expect(found('look neon')).toBe(true);
+    expect(found('look glass; lamp; lamp off')).toBe(true);
+    expect(found('look glass; look off')).toBe(false);
+    expect(found('lens resn HEM')).toBe(true);
+    expect(found('lens; look neon; lens off; look off')).toBe(false);
+    expect(found('hollows')).toBe(true);
+    expect(found('hollows; hollows off')).toBe(false);
+    expect(found('field')).toBe(true);
+    expect(found('field resn HEM; field off')).toBe(false);
+    expect(found('density resn HEM')).toBe(false);
+    expect(found('density resn HEM, style=mist')).toBe(true);
+    expect(found('density resn HEM; contour mist')).toBe(true);
+    expect(found('density resn HEM; contour mist; contour mesh')).toBe(false);
   });
 });

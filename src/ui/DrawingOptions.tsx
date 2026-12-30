@@ -181,6 +181,27 @@ export function DrawingOptions() {
             : 'No open file lists hydrogens. Most crystal structures don’t show them.'}
         </p>
       </section>
+
+      <section aria-label="Renderer">
+        <h3>Renderer</h3>
+        <SegmentedControl
+          label="Renderer"
+          options={[
+            { value: 'molstar', label: 'Mol*' },
+            { value: 'heme', label: 'Heme' },
+          ]}
+          value={app.renderer().name}
+          onChange={(name) => app.drawWith(name)}
+        />
+        <p>
+          <Show
+            when={app.renderer().trouble}
+            fallback="Heme’s own renderer uses WebGPU, which newer browsers have. The scene stays as it is."
+          >
+            {(trouble) => <>Heme’s own renderer can’t run here. {trouble()}</>}
+          </Show>
+        </p>
+      </section>
     </div>
   );
 }

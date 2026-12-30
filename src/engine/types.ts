@@ -6,6 +6,10 @@
  * the commands or saved sessions.
  */
 
+import type { Art } from './gpu/drawable';
+
+export { ARTS, type Art } from './gpu/drawable';
+
 /** One atom: the object's name, the model (0-based), and the atom's index in that model. */
 export interface AtomRef {
   readonly object: string;
@@ -222,7 +226,10 @@ export interface MoleculePalette {
   /** From very low to very high, as in the AlphaFold database. */
   readonly confidence: readonly [Rgb, Rgb, Rgb, Rgb];
   readonly ramps: Readonly<
-    Record<RampName | 'b_factor' | 'hydrophobicity' | 'occupancy' | 'electrostatic', readonly Rgb[]>
+    Record<
+      RampName | 'b_factor' | 'hydrophobicity' | 'occupancy' | 'electrostatic' | 'hollows',
+      readonly Rgb[]
+    >
   >;
   /** What to use instead of one of these colours, or a blend of them, on a light background. */
   onLight(color: Rgb): Rgb;
@@ -348,6 +355,12 @@ export interface ObjectSummary {
   readonly group: string | null;
   /** All states are drawn at the same time, on top of each other. */
   readonly allStates: boolean;
+  /** Its states are on the way from one structure to another, whose names these are. */
+  readonly between?: readonly [from: string, to: string];
+  /** Goes back and forth between them. */
+  readonly moving?: boolean;
+  /** Where it stays between two states, counting from 1. */
+  readonly place?: number;
 }
 
 /** One place in the sequence of a chain, or a ligand or ion that goes with it. */
@@ -521,7 +534,7 @@ export interface InteractionSummary {
 
 /** 2Fo–Fc shows where the electrons are; Fo–Fc shows where the model and the data disagree. */
 export type MapKind = '2fo-fc' | 'fo-fc' | 'em';
-export const DENSITY_STYLES = ['mesh', 'surface'] as const;
+export const DENSITY_STYLES = ['mesh', 'surface', 'mist'] as const;
 export type DensityStyle = (typeof DENSITY_STYLES)[number];
 
 /** A map from the experiment, drawn around some atoms or as a whole (Epic 14). */
@@ -954,12 +967,39 @@ export interface ViewOptions {
   readonly legend: boolean;
   /** How many states a second to show while they are played. */
   readonly frameRate: number;
+  /** How long a movement takes from one end to the other, in seconds. */
+  readonly moveSeconds: number;
   /** List the sequences of what is turned on. */
   readonly sequence: boolean;
   readonly shadows: boolean;
   /** Darken corners and pockets, where less light would get. */
   readonly occlusion: boolean;
   readonly look: Look;
+  /** A look for the whole picture, which takes Heme's own renderer. */
+  readonly art: Art;
+  /**
+   * Atoms that light what is around them: a selection, `on` for the main ligands, or nothing. With
+   * `auto`, as at first, small ones such as acetate stay dark, and more is left of the other light.
+   */
+  readonly lamp: string;
+  readonly lampColor: Rgb;
+  /** 1 is the usual, and 0 is dark. */
+  readonly lampBrightness: number;
+  /**
+   * What a lens is focused on: a selection, `on` for the middle of the view, or nothing. With
+   * `auto`, as at first, it is on the ligand that shines in front, and blurs whole molecules less.
+   */
+  readonly lens: string;
+  /** How much it blurs everything else. 1 is the usual. */
+  readonly lensBlur: number;
+  /** What the lines of the electric field begin or end near: a selection, `on` for all, or nothing. */
+  readonly field: string;
+  /** How fast sparks go along them. 1 is the usual, and at 0 they stand still. */
+  readonly fieldSpeed: number;
+  /** What hollows filled with mist have to be near: a selection, `on` for all of them, or nothing. */
+  readonly hollows: string;
+  /** How far apart their walls may be, in ångströms. */
+  readonly hollowWidth: number;
   /** How bright the light is that comes from everywhere, from 0 to 1. */
   readonly ambient: number;
   /** The same for the light that comes from one side, and shapes things. */
@@ -990,8 +1030,36 @@ export interface Clipping {
   readonly depth: number;
 }
 
+/** A lamp is one residue, such as a heme. */
+export interface LampSummary {
+  readonly count: number;
+  /** How many there can be. */
+  readonly most: number;
+  /** Whether they light what is around them, which takes Heme's own renderer. */
+  readonly light: boolean;
+}
+
+/** The lines of the electric field that are drawn. */
+export interface FieldSummary {
+  readonly lines: number;
+  /** Whether they can be drawn, which takes Heme's own renderer. */
+  readonly drawn: boolean;
+}
+
+/** The channels, pockets and cavities that are filled with mist. */
+export interface HollowsSummary {
+  /** Of each, in Å³, from the largest. These are rough. */
+  readonly volumes: readonly number[];
+  /** Whether they can be drawn, which takes Heme's own renderer. */
+  readonly drawn: boolean;
+}
+
 export interface ViewState extends ViewOptions {
   readonly clipping: Clipping;
+  /** What the colours of the field lines mean, while there are some to see. */
+  readonly fieldLegend: Legend | null;
+  /** The same for hollows. */
+  readonly hollowsLegend: Legend | null;
 }
 
 /** A set of atoms with a name. */
@@ -1025,6 +1093,23 @@ export type Axis = 'x' | 'y' | 'z';
 export const CLIP_MODES = ['near', 'far', 'move', 'slab', 'atoms'] as const;
 export type ClipMode = (typeof CLIP_MODES)[number];
 
+/** What a movement from one structure to another is like. */
+export interface MorphSummary {
+  readonly name: string;
+  /** The object that it starts from. This can be the one that was named last. */
+  readonly from: string;
+  readonly to: string;
+  readonly chains: number;
+  /** Chains that the other structure has no partner for. */
+  readonly leftOut: number;
+  /** What only one of the two has, bound to what both have: it comes or goes on the way. */
+  readonly arriving: readonly string[];
+  readonly leaving: readonly string[];
+  /** How far the backbone goes in ångströms, as an RMSD and at most. */
+  readonly rmsd: number;
+  readonly farthest: number;
+}
+
 export interface EngineEvents {
   objects: readonly ObjectSummary[];
   selections: readonly SelectionSummary[];
@@ -1034,6 +1119,8 @@ export interface EngineEvents {
   focus: FocusSummary | null;
   comparison: ComparisonSummary | null;
   view: ViewState;
+  /** An object is at a place between its states, counting from 1. */
+  glide: { readonly name: string; readonly place: number };
   hover: AtomInfo | null;
   pick: Pick;
   /** A label was dragged, and `offsetLabels` can put it there. */
@@ -1080,6 +1167,15 @@ export interface Engine {
   setAllStates(name: string, all: boolean): Promise<void>;
   /** Show a biological assembly, or the asymmetric unit for null, and fit it to the view. */
   setAssembly(name: string, assembly: string | null): Promise<void>;
+  /**
+   * Make an object of `states` states that lead from one structure to another, which has the same
+   * molecule in another shape. The first and the last are what was measured. The others aren't.
+   */
+  morph(name: string, from: string, to: string, states: number): Promise<MorphSummary>;
+  /** Whether an object can be anywhere between its states. Otherwise it goes from one to the next. */
+  canGlide(name: string): boolean;
+  /** Have a movement go there and back, over and over, or come to rest at the nearest state. */
+  setMoving(name: string, moving: boolean): Promise<void>;
   /**
    * Work out helices and strands from the coordinates, in place of what the file says. Returns how
    * many residues are in each.
@@ -1220,8 +1316,11 @@ export interface Engine {
   extent(selection: string): { readonly min: Vec3; readonly max: Vec3 };
   /** What `parts` say about each atom of a selection, up to `most` of them. */
   list(selection: string, parts: readonly LabelPart[], most: number): readonly string[];
-  /** The text of a file with the atoms of a selection, where they are now. */
-  exportAtoms(selection: string, format: AtomFormat): string;
+  /** The text of a file with the atoms of a selection, where they are now, and how many it has. */
+  exportAtoms(
+    selection: string,
+    format: AtomFormat,
+  ): { readonly text: string; readonly count: number };
   show(representation: Representation, selection: string): Promise<void>;
   /** Without a representation, hides everything. */
   hide(representation: Representation | null, selection: string): Promise<void>;
@@ -1271,6 +1370,10 @@ export interface Engine {
   clip(mode: ClipMode, distance: number, selection?: string): void;
   setClipping(planes: { near?: number; far?: number }): void;
   view(): ViewState;
+  /** What `selection` would light, or what is lit now. */
+  lamps(selection?: string): LampSummary;
+  field(): FieldSummary;
+  hollows(): HollowsSummary;
   /** Resolves once a new background's colours are on the molecules too. */
   configure(options: Partial<ViewOptions>): Promise<void>;
   getView(): CameraView;
@@ -1324,6 +1427,8 @@ export interface CapturedImage {
 /** What the camera does in a movie. Degrees go once around, or to both sides for `rock`. */
 export type Shot =
   | { readonly kind: 'turntable' | 'rock'; readonly seconds: number; readonly degrees: number }
+  /** The camera stays, and movements go there and back once. */
+  | { readonly kind: 'movement'; readonly seconds: number }
   /** From each scene to the next, and staying at each for a while. */
   | {
       readonly kind: 'scenes';
@@ -1386,15 +1491,22 @@ export interface Origin {
   readonly citation: Citation | null;
 }
 
+/** Who draws: Mol*, or our own renderer, which needs WebGPU. */
+export type RendererName = 'molstar' | 'heme';
+
 export interface EngineOptions {
+  readonly renderer: RendererName;
   readonly background: Rgb;
   readonly palette: MoleculePalette;
   readonly mouseMode: MouseMode;
   readonly sequence: boolean;
+  /** Let nothing move that wasn't asked to. */
+  readonly still?: boolean;
 }
 
 export type EngineErrorCode =
   | 'webgl-unavailable'
+  | 'webgpu-unavailable'
   | 'unreadable-structure'
   | 'bad-selection'
   | 'unknown-object'
@@ -1413,7 +1525,8 @@ export type EngineErrorCode =
   | 'cannot-mutate'
   | 'cannot-export'
   | 'no-hydrogens'
-  | 'no-density';
+  | 'no-density'
+  | 'missing-file';
 
 export class EngineError extends Error {
   override readonly name = 'EngineError';

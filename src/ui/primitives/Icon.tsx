@@ -24,6 +24,7 @@ import molecule from '../icons/molecule.svg?raw';
 import redo from '../icons/redo.svg?raw';
 import ruler from '../icons/ruler.svg?raw';
 import sequence from '../icons/sequence.svg?raw';
+import sparkle from '../icons/sparkle.svg?raw';
 import undo from '../icons/undo.svg?raw';
 
 const ICONS = {
@@ -52,6 +53,7 @@ const ICONS = {
   share,
   sidebar,
   sliders,
+  sparkle,
   terminal,
   undo,
 };

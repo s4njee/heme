@@ -6,6 +6,11 @@ const ONLY_HEME: ReadonlySet<CommandName> = new Set([
   'spin',
   'preset',
   'lighting',
+  'lamp',
+  'look',
+  'lens',
+  'field',
+  'hollows',
   'learn',
   'level',
   'tour',
@@ -24,7 +29,7 @@ export function formatScript(commands: readonly Command[]): string {
   }
   if (commands.some(({ name, args }) => ONLY_HEME.has(name) || isScheme(args))) {
     lines.push(
-      '# PyMOL doesn’t know some of these: spin, preset, lighting, what Heme teaches with, and colouring “by” something.',
+      '# PyMOL doesn’t know some of these: spin, preset, lighting, lamp, look, lens, field, hollows, what Heme teaches with, and colouring “by” something.',
     );
   }
   return `${[...lines, '', ...commands.map(formatCommand)].join('\n')}\n`;

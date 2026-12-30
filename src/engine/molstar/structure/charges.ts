@@ -87,6 +87,21 @@ export function describeCharges(structure: Structure): { job: PotentialJob; want
   };
 }
 
+/** The atoms and charges of several structures that lie in the same space. */
+export function joinCharges(jobs: readonly PotentialJob[]): Omit<PotentialJob, 'wanted'> {
+  const joined = (column: 'x' | 'y' | 'z' | 'radius' | 'charges') => {
+    const all = new Float32Array(jobs.reduce((sum, job) => sum + job[column].length, 0));
+    let at = 0;
+    for (const job of jobs) {
+      all.set(job[column], at);
+      at += job[column].length;
+    }
+    return all;
+  };
+  const [x, y, z] = [joined('x'), joined('y'), joined('z')];
+  return { x, y, z, radius: joined('radius'), charges: joined('charges') };
+}
+
 /** The formal charge at pH 7 that sits on an atom, or its share of a group's. */
 function chargeOf(location: StructureElement.Location, unit: Unit.Atomic, index: number): number {
   const name = Props.atom.label_atom_id(location);

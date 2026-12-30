@@ -425,6 +425,11 @@ button {
   margin-left: auto;
 }
 
+.movement-ends {
+  justify-content: space-between;
+  color: var(--text-muted);
+}
+
 .states-all[aria-pressed='true'] {
   background: var(--selected);
   color: var(--text-primary);
@@ -1132,6 +1137,19 @@ button:disabled {
 
 .menu small::first-letter {
   text-transform: uppercase;
+}
+
+.menu .current {
+  position: relative;
+  padding-right: var(--space-20);
+}
+
+.menu .current::after {
+  position: absolute;
+  top: var(--space-6);
+  right: var(--space-8);
+  color: var(--text-muted);
+  content: '✓';
 }
 
 .menu .danger {
@@ -1919,6 +1937,11 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: var(--space-12);
+}
+
+/* A label that wrapped would stick out. */
+.analysis-actions button {
+  flex: none;
 }
 
 .choices {

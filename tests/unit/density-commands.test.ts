@@ -6,7 +6,7 @@ import { fakeContext } from './fake-context';
 
 const SHOWN = { name: 'density', map: '2fo-fc', entry: '1mbo', level: 1 } as DensitySummary;
 
-function setup({ whole = false, wide = 20, map = SHOWN } = {}) {
+function setup({ whole = false, wide = 20, map = SHOWN, light = true } = {}) {
   const engine = {
     densitySite: vi.fn(() => ({
       entry: '1mbo',
@@ -18,6 +18,7 @@ function setup({ whole = false, wide = 20, map = SHOWN } = {}) {
     densities: () => [map],
     densityAt: () => [2, 3, 1.5],
     zoom: vi.fn(),
+    lamps: () => ({ count: 0, most: 8, light }),
   };
   const log: LogEntry[] = [];
   const bus = new CommandBus(fakeContext(engine), {
@@ -104,5 +105,18 @@ describe('density commands', () => {
       [{ level: 2 }, 'density'],
       [{ style: 'surface', radius: 3 }, undefined],
     ]);
+  });
+
+  it('say who can draw mist, only where that is needed', async () => {
+    serve('X-RAY DIFFRACTION');
+    const ours = setup();
+    await ours.bus.run('density resn HEM, style=mist');
+    expect(ours.engine.showDensity.mock.lastCall![0]).toMatchObject({ style: 'mist' });
+    expect(ours.last()).not.toContain('renderer');
+    const other = setup({ light: false });
+    await other.bus.run('density resn HEM, style=mist');
+    expect(other.last()).toMatch(/3 atoms lie.*Mist can only be seen with Heme’s own renderer/s);
+    await other.bus.run('contour mist');
+    expect(other.last()).toContain('Mist can only be seen');
   });
 });

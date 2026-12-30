@@ -1,8 +1,15 @@
 import { StructConn } from 'molstar/lib/mol-model-formats/structure/property/bonds/struct_conn';
 import { mmCIF_Schema } from 'molstar/lib/mol-io/reader/cif/schema/mmcif';
-import { Table } from 'molstar/lib/mol-data/db';
+import { Column, Table } from 'molstar/lib/mol-data/db';
+import { IndexPairBonds } from 'molstar/lib/mol-model-formats/structure/property/bonds/index-pair';
 import { sortedCantorPairing } from 'molstar/lib/mol-data/util';
-import type { ElementIndex, Model, ResidueIndex } from 'molstar/lib/mol-model/structure';
+import {
+  type ElementIndex,
+  type Model,
+  type ResidueIndex,
+  type Structure,
+  Unit,
+} from 'molstar/lib/mol-model/structure';
 import { BondType } from 'molstar/lib/mol-model/structure/model/types';
 import {
   getElementIdx,
@@ -91,4 +98,61 @@ export function linkPolymers(model: Model): void {
     residueCantorPairs: given?.residueCantorPairs ?? new Set(),
     byAtomIndex: byAtomIndex as StructConn['byAtomIndex'],
   });
+}
+
+/** A bond between two atoms of a model. */
+export interface Link {
+  readonly a: ElementIndex;
+  readonly b: ElementIndex;
+  readonly order: number;
+  readonly flag: BondType.Flag;
+}
+
+/** All bonds of a structure that has each atom once. */
+export function linksIn(structure: Structure): Link[] {
+  const links: Link[] = [];
+  for (const unit of structure.units) {
+    if (!Unit.isAtomic(unit)) continue;
+    const { a, b, edgeProps } = unit.bonds;
+    for (let i = 0; i < a.length; i++) {
+      const [from, to] = [unit.elements[a[i]!]!, unit.elements[b[i]!]!];
+      if (from >= to) continue;
+      links.push({ a: from, b: to, order: edgeProps.order[i]!, flag: edgeProps.flags[i]! });
+    }
+  }
+  for (const { unitA, unitB, indexA, indexB, props } of structure.interUnitBonds.edges) {
+    const [from, to] = [
+      structure.unitMap.get(unitA)!.elements[indexA]!,
+      structure.unitMap.get(unitB)!.elements[indexB]!,
+    ];
+    if (from < to) links.push({ a: from, b: to, order: props.order, flag: props.flag });
+  }
+  return links;
+}
+
+/**
+ * Give models of the same atoms these bonds, however far apart those are in them. Mol* would find
+ * other ones in each of a number of shapes.
+ */
+export function bind(models: readonly Model[], links: readonly Link[]): void {
+  const { atomSourceIndex: source } = models[0]!.atomicHierarchy;
+  // The file can have numbers for atoms that were left out.
+  let count = 0;
+  for (let i = 0; i < source.rowCount; i++) count = Math.max(count, source.value(i) + 1);
+  const column = (value: (link: Link) => number) => Column.ofIntArray(links.map(value));
+  const same = {
+    indexA: column(({ a }) => source.value(a)),
+    indexB: column(({ b }) => source.value(b)),
+    order: column(({ order }) => order),
+    flag: column(({ flag }) => flag) as Column<BondType.Flag>,
+  };
+  for (const model of models) {
+    const { x, y, z } = model.atomicConformation;
+    const lengths = links.map(({ a, b }) =>
+      Math.hypot(x[a]! - x[b]!, y[a]! - y[b]!, z[a]! - z[b]!),
+    );
+    const pairs = { ...same, distance: Column.ofFloatArray(lengths) };
+    IndexPairBonds.Provider.set(model, IndexPairBonds.fromData({ pairs, count }));
+    linked.add(model);
+  }
 }

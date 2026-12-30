@@ -16,10 +16,10 @@ export function toPick(
   event: ClickEvent,
   before: ClickEvent | null,
   host: DOMRect,
+  now = performance.now(),
 ): Omit<AppPick, 'atom' | 'selected'> {
   const { button, modifiers, page } = event;
   const [x = 0, y = 0] = page ?? [];
-  const now = performance.now();
   times.set(event, now);
   const near =
     !!before?.page && Math.hypot(x - before.page[0]!, y - before.page[1]!) <= DOUBLE_CLICK_PIXELS;
@@ -83,12 +83,17 @@ export class Rest {
     host.addEventListener('pointerleave', this.leave);
   }
 
-  then(act: () => void): void {
+  /** Looking can take a while. `isStill` tells whether the pointer has rested all that time. */
+  then(act: (isStill: () => boolean) => void): void {
     this.cancel();
-    this.timer = setTimeout(act, REST_MS);
+    const timer = setTimeout(() => act(() => this.timer === timer), REST_MS);
+    this.timer = timer;
   }
 
-  readonly cancel = (): void => clearTimeout(this.timer);
+  readonly cancel = (): void => {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  };
 
   dispose(): void {
     this.cancel();

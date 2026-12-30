@@ -2,6 +2,7 @@ import { Show } from 'solid-js';
 import type { Representation } from '../engine';
 import { useApp } from '../state/app';
 import { PRESET_NAMES, type PresetName, PRESETS } from '../commands/presets';
+import { WHOLE_LOOK_NAMES, WHOLE_LOOKS } from '../commands/figure-commands';
 import { ColorMenu } from './ColorChoices';
 import { IconButton } from './primitives/Button';
 import { MenuButton } from './primitives/Menu';
@@ -98,6 +99,26 @@ export function Toolbar(props: {
           detail: PRESETS[name].summary,
           onSelect: () => applyToEnabled(name),
         }))}
+      />
+      <MenuButton
+        icon="sparkle"
+        label="Look"
+        tooltip
+        disabled={enabled().length === 0}
+        items={[
+          {
+            label: 'Plain',
+            detail: 'colours and light as they are',
+            current: app.view()?.art === 'none',
+            onSelect: () => void app.do({ name: 'look', args: { name: 'off' } }),
+          },
+          ...WHOLE_LOOK_NAMES.map((name) => ({
+            label: WHOLE_LOOKS[name].label,
+            detail: WHOLE_LOOKS[name].summary,
+            current: app.view()?.art === name,
+            onSelect: () => void app.doInOurs({ name: 'look', args: { name } }),
+          })),
+        ]}
       />
       <IconButton
         icon="ruler"

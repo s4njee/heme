@@ -31,7 +31,7 @@ Heme takes a student from “I have a PDB ID” to “I understand this structur
 
 | Electron density around a ligand | Guided tours |
 |---|---|
-| <img src="docs/images/density.png" alt="The heme of myoglobin inside its electron density, beside the density panel"> | <img src="docs/images/tour.png" alt="The first step of the tour about carrying oxygen, showing myoglobin with its heme in red"> |
+| <img src="docs/images/density.png" alt="The heme of myoglobin inside its electron density, beside the density panel"> | <img src="docs/images/tour.png" alt="The first step of the tour about carrying oxygen, showing myoglobin with its heme lit up"> |
 
 ## Quick start
 
@@ -65,13 +65,14 @@ Then open http://localhost:5173.
 | `pnpm test:e2e` | Browser tests against the production build. Needs `pnpm exec playwright install --no-shell chromium` once. |
 | `pnpm build` | The production build, in `dist/`: static files that any host can serve |
 | `pnpm gallery` | Redraws the start screen’s pictures. Needs `pnpm dev` running. |
-| `pnpm measure` | Load and frame times of the production build. Run `pnpm build` first. |
+| `pnpm measure` | Load and frame times of the production build. Run `pnpm build` first. With `--heme`, our own renderer draws. |
+| `pnpm compare` | Draws the same scenes with Mol\* and with our own renderer, side by side. Run `pnpm build` first. |
 
-To update the public site, run `pnpm build`, then `pnpm dlx wrangler pages deploy dist --project-name heme --branch main`.
+To update the public site, run `pnpm build`, then `pnpm dlx wrangler pages deploy dist --project-name heme --branch main`. For the first minutes a new file can be missing there. Heme waits and asks again: the script in `index.html` does that at the start, and `src/files.ts` for what loads later.
 
 ### How it is built
 
-Every action, clicked or typed, is a command on one bus, which gives undo, the log, sessions and share links from the same idea. Only `src/engine/molstar/` knows about Mol\*; the rest of the app talks to an `Engine` interface.
+Every action, clicked or typed, is a command on one bus, which gives undo, the log, sessions and share links from the same idea. Only `src/engine/molstar/` knows about Mol\*; the rest of the app talks to an `Engine` interface. Heme draws with a WebGPU renderer of its own, whose code is in `src/engine/gpu/`. Mol\* draws where a browser has no WebGPU, or if you choose it under *View options → Drawing*. Ours can do what Mol\* can’t: `lamp` lets a ligand light its pocket from within, `look` draws everything as neon, a painting or glass, `lens` blurs what isn’t in focus (both are on at first), and `contour mist` shows electron density as a glowing cloud.
 
 ```text
 src/
@@ -91,11 +92,11 @@ src/
 - [Selections](docs/selections.md): how to say which atoms you mean
 - [Plan](plan.md): what is built and what comes next
 - [Spike report](docs/spike-m0.md): measurements, and what we learned about Mol\*
-- [Renderer backlog](backlog-renderer.md): ideas for our own renderer
+- [Renderer backlog](backlog-renderer.md): our own renderer, what works and what comes next
 
 ## Data and credits
 
-Heme draws with [Mol\*](https://molstar.org) and reads structures and maps from [RCSB PDB](https://www.rcsb.org), [PDBe and EMDB](https://www.ebi.ac.uk), [AlphaFold DB](https://alphafold.ebi.ac.uk) and [UniProt](https://www.uniprot.org). If you publish a figure, cite the structure and Mol\*: `cite` in Heme writes both.
+Heme is built on [Mol\*](https://molstar.org) and reads structures and maps from [RCSB PDB](https://www.rcsb.org), [PDBe and EMDB](https://www.ebi.ac.uk), [AlphaFold DB](https://alphafold.ebi.ac.uk) and [UniProt](https://www.uniprot.org). If you publish a figure, cite the structure and Mol\*: `cite` in Heme writes both.
 
 PyMOL is a trademark of Schrödinger, LLC; Heme is an independent project and is not affiliated with it.
 

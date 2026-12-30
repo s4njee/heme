@@ -140,6 +140,8 @@ export const MOLECULE_PALETTE: MoleculePalette = {
     hydrophobicity: [0x5b9bf0, MIDDLE, 0xe69f00],
     occupancy: [0xf0703c, 0xf2c14e, 0xd9d5d5],
     electrostatic: [NEGATIVE, MIDDLE, POSITIVE],
+    // From narrow to wide: like embers, then like deep water.
+    hollows: [0xffa04a, 0xb06cff, 0x4fd8ff],
   },
   onLight: (color) => ON_LIGHT.get(color) ?? darken(color),
 };

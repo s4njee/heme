@@ -4,6 +4,7 @@ import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms';
 import { setSubtreeVisibility } from 'molstar/lib/mol-plugin/behavior/static/state';
 import type { PluginContext } from 'molstar/lib/mol-plugin/context';
 import { type Structure, StructureElement } from 'molstar/lib/mol-model/structure';
+import type { StructureRepresentation } from 'molstar/lib/mol-repr/structure/representation';
 import type { StateObjectSelector } from 'molstar/lib/mol-state';
 import { Color } from 'molstar/lib/mol-util/color';
 import { type DrawingOptions, EngineError, type Representation } from '../../types';
@@ -16,6 +17,7 @@ import { type Finish, isSameFinish } from './finish';
 import { styleOf } from './styles';
 
 const DimmedAtoms = StateTransforms.Representation.TransparencyStructureRepresentation3DFromBundle;
+const GlowingAtoms = StateTransforms.Representation.EmissiveStructureRepresentation3DFromBundle;
 
 type StructureCell = StateObjectSelector<SO.Molecule.Structure>;
 
@@ -23,7 +25,7 @@ interface Layer {
   /** What was asked for. Some of it can't be drawn, such as hydrogens that are hidden. */
   atoms: Atoms;
   /** Null when there is nothing to draw. */
-  drawn: { component: string; representation: string; dimmed?: string } | null;
+  drawn: { component: string; representation: string; dimmed?: string; glowing?: string } | null;
 }
 
 /** What to look at closely. */
@@ -32,6 +34,13 @@ export interface Spotlight {
   readonly bright: Atoms;
   /** Drawn in sticks too, wherever they aren't already. */
   readonly sticks: Atoms;
+}
+
+/** Atoms that are only partly there, as they come or go. */
+export interface Visitors {
+  readonly atoms: Atoms;
+  /** From 0 to 1. */
+  readonly clear: number;
 }
 
 /** How transparent the rest is. */
@@ -57,6 +66,8 @@ export class ObjectView {
   private light = false;
   private unitCell: string | null = null;
   private spotlight: Spotlight | null = null;
+  private visitors: readonly Visitors[] = [];
+  private lamp: Atoms | null = null;
   /** The sticks of the spotlight, which aren't something that anybody asked to show. */
   private extra: Layer | null = null;
 
@@ -71,6 +82,17 @@ export class ObjectView {
 
   atomsIn(representation: Representation): Atoms | undefined {
     return this.layers.get(representation)?.atoms;
+  }
+
+  /** What Mol* made of each layer, by a name that it has in every state. */
+  drawings(): (readonly [string, StructureRepresentation])[] {
+    return [...this.drawnLayers()].flatMap(([representation, layer]) => {
+      const ref = layer.drawn?.representation;
+      const cell = ref === undefined ? undefined : this.plugin.state.data.cells.get(ref);
+      const drawn = cell?.obj as SO.Molecule.Structure.Representation3D | undefined;
+      if (!drawn) return [];
+      return [[layer === this.extra ? 'extra' : representation, drawn.data.repr] as const];
+    });
   }
 
   shown(): [Representation, Atoms][] {
@@ -118,34 +140,74 @@ export class ObjectView {
     if (!this.extra.drawn) this.extra = null;
   }
 
-  /** Each layer has a note below it in Mol*'s tree that says which atoms are see-through. */
+  /** Some atoms aren't always there. Say so before anything is drawn. */
+  setVisitors(visitors: readonly Visitors[]): void {
+    this.visitors = visitors.filter(({ atoms }) => !Atoms.isEmpty(atoms));
+  }
+
+  /** Let some atoms shine, or none any more. */
+  async setLamp(lamp: Atoms | null): Promise<void> {
+    const before = this.lamp;
+    if (lamp === before || (lamp && before && Atoms.areEqual(lamp, before))) return;
+    this.lamp = lamp;
+    for (const [, layer] of this.drawnLayers()) await this.shine(layer);
+  }
+
+  private async shine({ drawn }: Layer): Promise<void> {
+    if (drawn)
+      await this.note(
+        drawn,
+        'glowing',
+        GlowingAtoms,
+        this.lamp ? [{ atoms: this.lamp, value: 1 }] : [],
+      );
+  }
+
   private async dim(representation: Representation, layer: Layer): Promise<void> {
     const { drawn } = layer;
-    if (!drawn || layer === this.extra) return;
-    const { spotlight } = this;
+    if (!drawn) return;
+    const spotlight = layer === this.extra ? null : this.spotlight;
     const all = Atoms.all(this.cell.data!);
     // Spheres would hide the lines to them, and pieces of a cartoon or surface would only be in the way of the sticks.
     const rest =
       spotlight && (COVERS.has(representation) ? all : Atoms.subtract(all, spotlight.bright));
-    if (!rest || Atoms.isEmpty(rest)) {
-      if (drawn.dimmed) await this.plugin.build().delete(drawn.dimmed).commit();
-      delete drawn.dimmed;
+    const clear = this.visitors.map(({ atoms, clear }) => ({ atoms, value: clear }));
+    await this.note(drawn, 'dimmed', DimmedAtoms, [
+      ...(rest ? [{ atoms: rest, value: DIMMED }] : []),
+      ...clear,
+    ]);
+  }
+
+  /** Each layer has notes below it in Mol*'s tree that say which atoms are see-through or shine. */
+  private async note(
+    drawn: NonNullable<Layer['drawn']>,
+    which: 'dimmed' | 'glowing',
+    transform: typeof DimmedAtoms | typeof GlowingAtoms,
+    wanted: readonly { readonly atoms: Atoms; readonly value: number }[],
+  ): Promise<void> {
+    const noted = drawn[which];
+    const some = wanted.filter(({ atoms, value }) => value > 0 && !Atoms.isEmpty(atoms));
+    if (some.length === 0) {
+      if (noted) await this.plugin.build().delete(noted).commit();
+      delete drawn[which];
       return;
     }
-    const bundle = StructureElement.Bundle.fromLoci(rest);
-    const layers = [{ bundle, value: DIMMED }];
-    if (drawn.dimmed) {
-      const update = this.plugin.build().to(drawn.dimmed);
+    const layers = some.map(({ atoms, value }) => ({
+      bundle: StructureElement.Bundle.fromLoci(atoms),
+      value,
+    }));
+    if (noted) {
+      const update = this.plugin.build().to(noted);
       return this.commit(
-        update.update(DimmedAtoms, () => ({ layers })),
-        drawn.dimmed,
+        update.update(transform as typeof DimmedAtoms, () => ({ layers })),
+        noted,
       );
     }
     const made = this.plugin
       .build()
       .to(drawn.representation)
-      .apply(DimmedAtoms, { layers }, { state: { isGhost: true } });
-    drawn.dimmed = made.ref;
+      .apply(transform as typeof DimmedAtoms, { layers }, { state: { isGhost: true } });
+    drawn[which] = made.ref;
     await this.commit(made, made.ref);
   }
 
@@ -234,7 +296,8 @@ export class ObjectView {
     );
     layer.drawn = { component: component.ref, representation: drawn.ref };
     await this.commit(drawn, drawn.ref);
-    if (this.spotlight) await this.dim(representation, layer);
+    if (this.spotlight || this.visitors.length > 0) await this.dim(representation, layer);
+    if (this.lamp) await this.shine(layer);
   }
 
   /** Mol* keeps quiet about a representation that failed, so ask. */
@@ -255,7 +318,11 @@ export class ObjectView {
       case 'surface':
       case 'mesh':
       case 'dots':
-        return Atoms.subtract(possible, this.waters);
+        // A surface around something that comes and goes would have a hole in it.
+        return this.visitors.reduce(
+          (rest, { atoms }) => Atoms.subtract(rest, atoms),
+          Atoms.subtract(possible, this.waters),
+        );
       case 'labels':
         return Atoms.intersect(possible, labelled(possible.structure));
       default:

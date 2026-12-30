@@ -1,9 +1,9 @@
-import type { Canvas3D } from 'molstar/lib/mol-canvas3d/canvas3d';
 import { DefaultTrackballBindings } from 'molstar/lib/mol-canvas3d/controls/trackball';
 import { Binding } from 'molstar/lib/mol-util/binding';
 import { ButtonsType, ModifiersKeys } from 'molstar/lib/mol-util/input/input-observer';
 import type { MouseMode } from '../../types';
 import type { CameraRig } from './camera';
+import type { StageCanvas } from './stage';
 
 const { Primary, Secondary, Auxilary: Middle } = ButtonsType.Flag;
 
@@ -52,7 +52,7 @@ export class Controls {
   private readonly stop: () => void;
 
   constructor(
-    private readonly canvas: Canvas3D,
+    private readonly canvas: StageCanvas,
     private readonly rig: CameraRig,
   ) {
     const { input } = canvas;

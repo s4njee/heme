@@ -44,7 +44,7 @@ export function isAminoAcid(component: string): boolean {
  */
 const sourceRows = new WeakMap<Model, Int32Array>();
 
-const rowOf = (model: Model, atom: number): number =>
+export const rowOf = (model: Model, atom: number): number =>
   sourceRows.get(model)?.[atom] ?? model.atomicHierarchy.atomSourceIndex.value(atom);
 
 const placeOf = (model: Model, atom: number): Vec3 => {

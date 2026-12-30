@@ -42,6 +42,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "check": "pnpm run \"/^(typecheck|lint|format:check|test)$/\"",
+    "compare": "node scripts/compare.mjs",
     "measure": "node scripts/measure.mjs",
     "gallery": "node scripts/gallery.mjs"
   }

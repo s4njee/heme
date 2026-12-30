@@ -23,6 +23,10 @@ interface Figure {
   readonly interactions: readonly InteractionSummary[];
   readonly densities?: readonly DensitySummary[];
   readonly measurements: readonly MeasurementSummary[];
+  /** Whether there are lines of the electric field. */
+  readonly field?: boolean;
+  /** Whether channels and pockets are filled with mist. */
+  readonly hollows?: boolean;
 }
 
 const SHAPES: Readonly<Record<Representation, string>> = {
@@ -71,7 +75,14 @@ const PROPERTIES: Readonly<Record<SpectrumProperty, string>> = {
 };
 
 /** The legend of a figure, in the words that journals use. */
-export function captionOf({ objects, interactions, densities = [], measurements }: Figure): string {
+export function captionOf({
+  objects,
+  interactions,
+  densities = [],
+  measurements,
+  field,
+  hollows,
+}: Figure): string {
   const several = objects.length > 1;
   const sentences = [
     ...objects.map(({ object, origin }) => `${nameOf(object, origin)}.`),
@@ -102,6 +113,16 @@ export function captionOf({ objects, interactions, densities = [], measurements 
     (measured.has('angle') || measured.has('dihedral')) && 'angles are in degrees',
   ].filter((unit) => unit !== false);
   if (units.length > 0) sentences.push(`${capital(list(units))}.`);
+  if (field) {
+    sentences.push(
+      'Glowing lines follow the electric field from positive (blue) to negative (red) charges, estimated by Coulomb’s law from groups that are charged at pH 7.',
+    );
+  }
+  if (hollows) {
+    sentences.push(
+      'Glowing mist fills the channels, pockets and cavities that water fits into, coloured by width from narrow (orange) to wide (blue).',
+    );
+  }
   sentences.push('Drawn with Heme and Mol* (Sehnal et al., 2021).');
   return sentences.join(' ');
 }
@@ -114,7 +135,7 @@ function describeDensity(one: DensitySummary): string {
     return `The ${style} shows the cryo-EM map ${entry.toUpperCase()} at a level of ${level}${near}.`;
   }
   if (map === '2fo-fc') {
-    return `The ${style} shows the ${MAP_NAMES[map]} electron density of ${entry.toUpperCase()}, contoured at ${level}${near}.`;
+    return `The ${style} shows the ${MAP_NAMES[map]} electron density of ${entry.toUpperCase()}, ${style === 'mist' ? 'above' : 'contoured at'} ${level}${near}.`;
   }
   return `The ${MAP_NAMES[map]} difference map of ${entry.toUpperCase()} is contoured at +${level} (green) and −${level} (red)${near}.`;
 }

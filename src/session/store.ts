@@ -1,4 +1,4 @@
-import type { SavedFile, SavedSession } from './format';
+import { PLAINLY, type SavedFile, type SavedSession } from './format';
 
 /** What was open when Heme was used last, kept in this browser only. */
 export interface LastSession {
@@ -15,7 +15,11 @@ export interface LastSession {
 const DATABASE = 'heme';
 const STORE = 'sessions';
 
-type Stored = Omit<LastSession, 'session'> & { session: Omit<SavedSession, 'files'> };
+type Stored = Omit<LastSession, 'session'> & {
+  session: Omit<SavedSession, 'files'>;
+  /** Missing in what was kept when lamps and the lens were off to begin with. */
+  lit?: true;
+};
 
 /**
  * The browser's own database. It can be full or turned off; Heme then works as well, but forgets.
@@ -27,7 +31,7 @@ export class SessionStore {
 
   async keep({ session, ...about }: LastSession): Promise<void> {
     const { files, ...rest } = session;
-    const stored: Stored = { ...about, session: rest };
+    const stored: Stored = { ...about, session: rest, lit: true };
     const same =
       this.files?.length === files.length &&
       files.every(
@@ -49,7 +53,10 @@ export class SessionStore {
     });
     const stored = found?.result;
     if (!stored) return null;
-    return { ...stored, session: { ...stored.session, files: files?.result ?? [] } };
+    const { lit, session, ...about } = stored;
+    const before = lit ? [] : PLAINLY.map((text) => ({ text }));
+    const commands = [...before, ...session.commands];
+    return { ...about, session: { ...session, commands, files: files?.result ?? [] } };
   }
 
   private async with(mode: IDBTransactionMode, work: (store: IDBObjectStore) => void) {

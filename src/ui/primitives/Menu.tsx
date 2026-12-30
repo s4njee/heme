@@ -9,6 +9,8 @@ export interface MenuItem {
   readonly detail?: string;
   readonly onSelect: () => void;
   readonly danger?: boolean;
+  /** Whether it is the one in use, in a menu to choose one from. */
+  readonly current?: boolean;
 }
 
 interface MenuButtonProps {
@@ -31,7 +33,8 @@ export function MenuButton(props: MenuButtonProps & { items: readonly MenuItem[]
               type="button"
               role="menuitem"
               tabindex={-1}
-              class={{ danger: !!item.danger }}
+              class={{ danger: !!item.danger, current: !!item.current }}
+              aria-current={item.current ? 'true' : undefined}
               onClick={() => {
                 close();
                 item.onSelect();

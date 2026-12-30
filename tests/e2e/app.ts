@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { test as base, expect, type Locator, type Page } from '@playwright/test';
+import { test as base, expect, type Locator, type Page, type Route } from '@playwright/test';
 
 export const fixture = (file: string) =>
   readFile(fileURLToPath(new URL(`../fixtures/${file}`, import.meta.url)));
@@ -39,14 +39,21 @@ async function serveFixtures(page: Page): Promise<void> {
   });
 }
 
+interface Counter {
+  drawing: number;
+  /** Shaders that are being made. */
+  waiting: number;
+}
+
 /**
  * Count what the 3D view does with the graphics card: drawing, and waiting for shaders. A fixed
  * wait won't do, because without a GPU the first picture can take seconds.
  */
 function countDrawing(): void {
   const COMPLETION_STATUS = 0x91b1;
-  const counter = globalThis as unknown as { drawing: number };
+  const counter = globalThis as unknown as Counter;
   counter.drawing = 0;
+  counter.waiting = 0;
   const gl = WebGL2RenderingContext.prototype;
   for (const name of ['drawArraysInstanced', 'drawElementsInstanced', 'drawArrays'] as const) {
     const original = gl[name] as (...args: unknown[]) => void;
@@ -64,22 +71,65 @@ function countDrawing(): void {
     if (name === COMPLETION_STATUS && !answer) counter.drawing++;
     return answer;
   };
+  if (!('GPUQueue' in globalThis)) return;
+  const { submit } = GPUQueue.prototype;
+  GPUQueue.prototype.submit = function (commands) {
+    counter.drawing++;
+    return submit.call(this, commands);
+  };
+  const { createRenderPipelineAsync } = GPUDevice.prototype;
+  GPUDevice.prototype.createRenderPipelineAsync = async function (pipeline) {
+    counter.waiting++;
+    try {
+      return await createRenderPipelineAsync.call(this, pipeline);
+    } finally {
+      counter.waiting--;
+    }
+  };
 }
 
-export const test = base.extend<{ app: App; sequence: boolean; walkthrough: boolean }>({
+/** Change what the engine starts with, on its way to the browser. */
+async function turnOff(route: Route): Promise<void> {
+  const response = await route.fetch();
+  let body = await response.text();
+  for (const name of ['lamp', 'lens']) {
+    const usual = new RegExp(`\\b${name}:([\`'"])auto\\1`);
+    if (!usual.test(body)) throw new Error(`The engine doesn’t start with ${name} auto.`);
+    body = body.replace(usual, `${name}:""`);
+  }
+  await route.fulfill({ response, body });
+}
+
+export interface Options {
+  sequence: boolean;
+  walkthrough: boolean;
+  renderer: 'molstar' | 'heme';
+  plain: boolean;
+}
+
+export const test = base.extend<Options & { app: App }>({
   /** Whether to start with the sequences on screen. They make the 3D view smaller. */
   sequence: [false, { option: true }],
   /** The first-run walkthrough is off, so that it doesn't sit over what a test clicks. */
   walkthrough: [false, { option: true }],
-  app: async ({ page, sequence, walkthrough }, use) => {
+  /** What draws the 3D view: Mol*'s renderer or our own. */
+  renderer: ['molstar', { option: true }],
+  /**
+   * Whether lamps and the lens are off to begin with. Both renderers share one set of pictures, and
+   * Mol* has neither.
+   */
+  plain: [true, { option: true }],
+  app: async ({ page, sequence, walkthrough, renderer, plain }, use) => {
+    if (plain) await page.route(/\/assets\/engine-[^/]*\.js$/, turnOff);
     await page.addInitScript(
-      ({ shown, walk }) => {
+      ({ shown, walk, renderer }) => {
+        localStorage.setItem('heme.renderer', renderer);
         if (!localStorage.getItem('heme.sequence')) {
           localStorage.setItem('heme.sequence', shown ? 'on' : 'off');
         }
         if (!walk) localStorage.setItem('heme.walkthrough', 'done');
       },
-      { shown: sequence, walk: walkthrough },
+      { shown: sequence, walk: walkthrough, renderer },
     );
     await page.addInitScript(countDrawing);
     const errors: string[] = [];
@@ -90,7 +140,7 @@ export const test = base.extend<{ app: App; sequence: boolean; walkthrough: bool
       if (message.type() === 'error' && !expected) errors.push(message.text());
     });
     await serveFixtures(page);
-    const app = new App(page);
+    const app = new App(page, renderer);
     await use(app);
     const surprises = errors.filter((error) => !app.expectedErrors.some((e) => e.test(error)));
     expect(surprises, 'errors in the browser console').toEqual([]);
@@ -108,7 +158,10 @@ export class App {
   /** Messages in the browser console that a test causes on purpose. */
   readonly expectedErrors: RegExp[] = [];
 
-  constructor(readonly page: Page) {
+  constructor(
+    readonly page: Page,
+    readonly renderer: Options['renderer'],
+  ) {
     this.view = page.getByRole('region', { name: '3D view' });
     this.canvas = this.view.locator('canvas');
     this.objects = page.getByRole('region', { name: 'Objects' });
@@ -122,6 +175,16 @@ export class App {
     await this.page.goto('/#/4hhb');
     await this.idle();
     await expect(this.status).toContainText('4,779 atoms');
+    expect(await this.drawnBy()).toBe(this.renderer);
+  }
+
+  /** Whose picture is on the screen. Without WebGPU, Mol* takes over from our own renderer. */
+  drawnBy(): Promise<Options['renderer']> {
+    return this.canvas
+      .first()
+      .evaluate((canvas) =>
+        (canvas as HTMLCanvasElement).getContext('webgpu') ? 'heme' : 'molstar',
+      );
   }
 
   /** Wait until no command is running or waiting. */
@@ -134,9 +197,9 @@ export class App {
   /** Wait until the 3D view has been drawn and the camera has arrived. */
   async settled(): Promise<void> {
     await this.page.evaluate(async () => {
-      const counter = globalThis as unknown as { drawing: number };
+      const counter = globalThis as unknown as Counter;
       for (let quiet = 0, last = -1; quiet < 15; quiet++) {
-        if (counter.drawing !== last) quiet = 0;
+        if (counter.drawing !== last || counter.waiting) quiet = 0;
         last = counter.drawing;
         await new Promise(requestAnimationFrame);
       }

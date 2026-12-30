@@ -67,6 +67,72 @@ test('shows the density around a ligand, and says whether it supports it', async
   await expect(map).toHaveCount(1);
 });
 
+test('shows density as mist, which Mol* leaves as a mesh', async ({ app, page, renderer }) => {
+  await serveMap(page);
+  await page.goto('/#/4ins');
+  await app.idle();
+  await app.run('hide everything; set legend, off; density resn ZN and chain B');
+  await app.run('zoom resn ZN and chain B, 2');
+  await app.settled();
+  /** How many pixels are blue, and which shares are faint and are holes in the middle. */
+  const blue = async () => {
+    const picture = await app.canvas.screenshot({ mask: [app.options], maskColor: '#000' });
+    return page.evaluate(
+      async (data) => {
+        const image = await createImageBitmap(await (await fetch(data)).blob());
+        const sheet = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+        sheet.drawImage(image, 0, 0);
+        const { data: pixels } = sheet.getImageData(0, 0, image.width, image.height);
+        const places: [x: number, y: number][] = [];
+        let soft = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const b = pixels[i + 2]!;
+          if (b < 25 || b < pixels[i]! + 8) continue;
+          places.push([(i / 4) % image.width, Math.floor(i / 4 / image.width)]);
+          if (b < 140) soft++;
+        }
+        const count = Math.max(1, places.length);
+        const mean = (axis: 0 | 1) => places.reduce((sum, at) => sum + at[axis], 0) / count;
+        const [x, y, reach] = [mean(0), mean(1), Math.sqrt(count / Math.PI) / 2];
+        const inside = places.filter((at) => Math.hypot(at[0] - x, at[1] - y) < reach).length;
+        return { all: places.length, soft: soft / count, holes: 1 - inside / (count / 4) };
+      },
+      `data:image/png;base64,${picture.toString('base64')}`,
+    );
+  };
+  const mesh = await blue();
+  expect(mesh.all).toBeGreaterThan(100);
+
+  if (renderer === 'molstar') {
+    await app.run('contour mist');
+    await expect(app.log).toContainText('Mist can only be seen with Heme’s own renderer');
+    await app.settled();
+    expect((await blue()).all).toBeGreaterThan(100);
+    return;
+  }
+  await page.getByRole('button', { name: 'Analysis' }).click();
+  const panel = page.getByRole('complementary', { name: 'Analysis' });
+  await panel
+    .getByRole('combobox', { name: 'Analysis' })
+    .selectOption({ label: 'Electron density' });
+  await panel.getByText('Mist', { exact: true }).click();
+  await expect(app.log).toContainText('contour mist');
+  await app.settled();
+  const mist = await blue();
+  // A cloud has no gaps, and an edge that fades.
+  expect(mist.all).toBeGreaterThan(mesh.all / 2);
+  expect(mesh.holes).toBeGreaterThan(0.12);
+  expect(mist.holes).toBeLessThan(0.06);
+  expect(mist.soft).toBeGreaterThan(0.25);
+
+  await app.run('disable density');
+  await app.settled();
+  expect((await blue()).all).toBeLessThan(mesh.all / 10);
+  await app.run('undo; undo');
+  await app.settled();
+  expect((await blue()).holes).toBeCloseTo(mesh.holes, 1);
+});
+
 test('says why an entry has no density', async ({ app, page }) => {
   await app.open();
   await page.route('https://data.rcsb.org/graphql', (route) =>

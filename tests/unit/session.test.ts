@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { fromLink } from '../../src/session/format';
 import { CommandBus, type HistoryState, type LogEntry } from '../../src/commands/bus';
 import { parseCommand, readScript } from '../../src/commands/parser';
 import { FileShelf } from '../../src/data/files';
@@ -38,6 +39,7 @@ function setup(more: Partial<FakeContext> = {}) {
     view: () => ({ mouseMode: 'pymol', sequence: true }),
     configure: vi.fn(async () => {}),
     captureImage: vi.fn(async () => ({})),
+    lamps: vi.fn(() => ({ count: 0, most: 8, light: true })),
   };
   const files = new FileShelf();
   const download = vi.fn();
@@ -286,12 +288,19 @@ describe('sessions', () => {
   it('are shared as a link, unless that is too much', async () => {
     const copied: string[] = [];
     const copyText = vi.fn(async (text: string) => copied.push(text) > 0);
-    const { bus, last } = setup({ copyText });
+    const { bus, last, engine } = setup({ copyText });
     expect(await bus.run('share')).toBe(false);
     expect(last()).toBe('There is nothing to share yet.');
     await bus.run('show sticks');
     await bus.run('share');
     expect(copied[0]).toMatch(/^https:\/\/heme\.test\/#s=/);
+    const texts = async (link: string) =>
+      (await fromLink(new URL(link))).commands.map(({ text }) => text);
+    expect(await texts(copied[0]!)).toEqual(['show sticks']);
+    // Mol* shows no lamps and no lens, so whoever opens the link shouldn't see any.
+    engine.lamps.mockReturnValueOnce({ count: 0, most: 8, light: false });
+    await bus.run('share');
+    expect(await texts(copied[1]!)).toEqual(['lamp off', 'lens off', 'show sticks']);
     // It has to be somewhere if the browser doesn't let it be copied.
     copyText.mockResolvedValueOnce(false);
     await bus.run('share');

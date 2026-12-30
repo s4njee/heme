@@ -639,7 +639,13 @@ ${describeAll(SETTINGS)}`,
         );
       }
       for (const { name, allStates } of able) if (allStates) await view.setAllStates(name, false);
-      player.play(namesOf(able));
+      // Movements that can glide don't need to be stepped through.
+      const steps = [];
+      for (const one of able) {
+        if (view.canGlide(one.name)) await view.setMoving(one.name, true);
+        else steps.push(one);
+      }
+      if (steps.length > 0) player.play(namesOf(steps));
     },
   },
   mstop: {
@@ -649,7 +655,10 @@ ${describeAll(SETTINGS)}`,
     params: [{ name: 'object' }],
     once: true,
     async run({ engine, player }, { object }) {
-      player.stop(object ? namesOf(objectsIn(await engine(), object)) : undefined);
+      const view = await engine();
+      const objects = object ? objectsIn(view, object) : view.objects();
+      player.stop(object ? namesOf(objects) : undefined);
+      for (const { name, moving } of objects) if (moving) await view.setMoving(name, false);
     },
   },
   bg_color: {

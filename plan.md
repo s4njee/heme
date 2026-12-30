@@ -331,7 +331,7 @@ Priorities used below: **P0** required for the milestone, **P1** expected in v1,
 - [x] **E10-S9** (P1, M) Residue contact map (Cα or closest-atom distance matrix) linked to 3D selection. *A click selects both residues.*
 - [x] **E10-S10** (P1, S) B-factor / pLDDT plot along the sequence, linked to the sequence viewer and 3D. *Pointing at the plot lights up the residue in the sequence and in 3D.*
 - [x] **E10-S11** (P1, S) Composition summary for a selection: residue counts by type, molecular weight, approximate net charge at pH 7, estimated pI. *Calculated as in ProtParam, from the residues that were seen.*
-- [ ] **E10-S12** (P2, M) Pocket / cavity detection with volume estimate.
+- [x] **E10-S12** (P2, M) Pocket / cavity detection with volume estimate. *`hollows`, with Heme’s own renderer. Volumes are rough.*
 - [ ] **E10-S13** (P2, M) Predicted alignment error (PAE) heat map for AlphaFold models, linked to 3D.
 - [ ] **E10-S14** (P2, S) Steric clash detection for a selection.
 - [x] **E10-S15** (P1, S) Every analysis table and plot exports as CSV and as SVG/PNG. *Buttons under each, and `save_table` for scripts.*
@@ -345,7 +345,7 @@ Priorities used below: **P0** required for the milestone, **P1** expected in v1,
 - [x] **E11-S5** (P1, S) After superposition, colour by per-residue Cα deviation to show where two structures differ. *`color by deviation`, and a plot along the sequence.*
 - [x] **E11-S6** (P1, S) Superpose all models of an ensemble on a chosen core; show per-residue RMSF. *`intra_fit` and `rmsf`, or “Ensemble of states” in the analysis panel. The core can be a selection.*
 - [x] **E11-S7** (P1, M) The pairwise sequence alignment is shown in the sequence viewer with identities marked (E7-S10). *“Aligned” above the sequences. It comes up by itself after `align` and `super`.*
-- [ ] **E11-S8** (P2, L) Morph between two conformations (linear interpolation in Cartesian or torsion space after superposition), playable as an animation — e.g. hemoglobin T → R.
+- [x] **E11-S8** (P2, L) Morph between two conformations (linear interpolation in Cartesian or torsion space after superposition), playable as an animation — e.g. hemoglobin T → R. *`morph`. Each chain turns as a whole while it changes its shape, and bonds are pulled back to their lengths.*
 - [ ] **E11-S9** (P2, M) "Find similar structures" opens RCSB structure-similarity results for the current chain.
 
 ### Epic 12 — Scenes, sessions, export and sharing

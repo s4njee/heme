@@ -185,7 +185,7 @@ export interface ContourJob {
   readonly level: number;
   readonly around: Float32Array | null;
   readonly radius: number;
-  readonly style: DensityStyle;
+  readonly style: Exclude<DensityStyle, 'mist'>;
 }
 
 /** What to draw: lines, or a surface. */

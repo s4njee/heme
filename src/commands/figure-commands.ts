@@ -1,4 +1,4 @@
-import type { CaptureOptions, Engine, Shot, ViewOptions } from '../engine';
+import type { Art, CaptureOptions, Engine, Shot, ViewOptions } from '../engine';
 import { captionOf } from '../analysis/caption';
 import { citationsOf } from '../analysis/citation';
 import { MOVIE_FORMATS, type MovieFormat } from '../media/encoder';
@@ -15,7 +15,19 @@ import { parseChoice, parseNumber, parseSwitch } from './values';
 
 type FigureCommand = Extract<
   CommandName,
-  'ray' | 'draw' | 'png' | 'copy_image' | 'lighting' | 'movie' | 'caption' | 'cite'
+  | 'ray'
+  | 'draw'
+  | 'png'
+  | 'copy_image'
+  | 'lighting'
+  | 'lamp'
+  | 'look'
+  | 'lens'
+  | 'field'
+  | 'hollows'
+  | 'movie'
+  | 'caption'
+  | 'cite'
 >;
 
 /** What `dpi` is if it isn't said, for sizes in centimetres. */
@@ -82,7 +94,22 @@ export const LIGHTINGS = {
 >;
 export const LIGHTING_NAMES = Object.keys(LIGHTINGS) as (keyof typeof LIGHTINGS)[];
 
-export const MOVIE_KINDS = ['turntable', 'rock', 'scenes'] as const;
+/** Looks for the whole picture, each with a ground that goes with it. */
+export const WHOLE_LOOKS = {
+  neon: { label: 'Neon', summary: 'edges that shine in the dark', background: 0x07060c },
+  painting: {
+    label: 'Painting',
+    summary: 'washes of colour and ink on paper',
+    background: 0xf6eedf,
+  },
+  glass: { label: 'Glass', summary: 'ribbons and surfaces that bend light', background: 0x101116 },
+} as const satisfies Record<
+  Exclude<Art, 'none'>,
+  { label: string; summary: string; background: number }
+>;
+export const WHOLE_LOOK_NAMES = Object.keys(WHOLE_LOOKS) as (keyof typeof WHOLE_LOOKS)[];
+
+export const MOVIE_KINDS = ['turntable', 'rock', 'scenes', 'movement'] as const;
 /** To each side. */
 const ROCK_DEGREES = 20;
 const MOST_SECONDS = 120;
@@ -197,10 +224,133 @@ ${LIGHTING_NAMES.map((name) => `  ${name}: ${LIGHTINGS[name].summary}`).join('\n
       await (await engine()).configure(options);
     },
   },
+  look: {
+    name: 'look',
+    summary: `Give the whole picture a look: its light, colours, lines and background. This needs Heme’s own renderer.
+  name: ${WHOLE_LOOK_NAMES.map((name) => `${name} (${WHOLE_LOOKS[name].summary})`).join(', ')}, or off`,
+    example: 'look neon',
+    params: [{ name: 'name', required: true, kind: [...WHOLE_LOOK_NAMES, 'off'] }],
+    async run({ engine, background }, { name }) {
+      const wanted = parseChoice(name, [...WHOLE_LOOK_NAMES, 'off'], 'look');
+      const art = wanted === 'off' ? 'none' : wanted;
+      const view = await engine();
+      await view.configure({
+        art,
+        background: art === 'none' ? background : WHOLE_LOOKS[art].background,
+      });
+      if (art !== 'none' && !view.lamps('').light) {
+        return 'This look can only be seen with Heme’s own renderer. Choose it under View options, Drawing.';
+      }
+    },
+  },
+  lens: {
+    name: 'lens',
+    summary: `Blur what is in front of and behind one distance, like a camera close to something small. This needs Heme’s own renderer.
+  selection: what stays sharp. Without one, that is the middle of the view, wherever you go. “lens auto”, as at first, looks at the ligand in front and blurs whole molecules less. “lens off” makes everything sharp again.
+“set lens_blur” changes how much it blurs.`,
+    example: 'lens resn HEM and chain A',
+    params: [{ name: 'selection' }],
+    async run({ engine }, { selection = 'on' }) {
+      const view = await engine();
+      const lens = selection.trim() || 'on';
+      if (lens === 'off') return view.configure({ lens: '' });
+      if (lens !== 'on' && lens !== 'auto' && view.count(lens) === 0) {
+        throw new CommandError(`Nothing matches “${lens}”.`);
+      }
+      await view.configure({ lens });
+      if (!view.lamps('').light) {
+        return 'A lens can only be seen with Heme’s own renderer. Choose it under View options, Drawing.';
+      }
+    },
+  },
+  field: {
+    name: 'field',
+    summary: `Draw the electric field as glowing lines, from positive charges to negative ones, with sparks that show which way it points. It is a rough estimate from charged groups, as with “color by electrostatic”. This needs Heme’s own renderer.
+  selection: what the lines begin or end near. Without one, that is everything that is turned on. “field off” takes them away.
+“set field_speed” changes how fast the sparks go, and 0 stops them.`,
+    example: 'field resn HEM',
+    params: [{ name: 'selection' }],
+    async run({ engine, progress }, { selection = 'on' }) {
+      const view = await engine();
+      const field = selection.trim() || 'on';
+      if (field === 'off') return view.configure({ field: '' });
+      if (field !== 'on' && view.count(field) === 0) {
+        throw new CommandError(`Nothing matches “${field}”.`);
+      }
+      progress('Following the field…');
+      await view.configure({ field });
+      const { lines, drawn } = view.field();
+      if (!drawn) {
+        return 'Field lines can only be seen with Heme’s own renderer. Choose it under View options, Drawing.';
+      }
+      if (lines > 0) return `Drew ${lines} field ${lines === 1 ? 'line' : 'lines'}.`;
+      await view.configure({ field: '' });
+      throw new CommandError(
+        field === 'on'
+          ? 'There are no field lines, because nothing here has charged groups.'
+          : `No field lines begin or end near “${field}”.`,
+      );
+    },
+  },
+  hollows: {
+    name: 'hollows',
+    summary: `Fill channels, pockets and closed cavities with glowing mist, coloured by how wide they are. Ligands and water don’t count as walls, so what sits in a pocket is in the mist. Volumes are rough, as nothing says exactly where a pocket ends. This needs Heme’s own renderer.
+  selection: what a hollow has to be near. Without one, the largest are filled. “hollows off” empties them.
+“set hollow_width” changes how far apart walls may be: more is for large channels, such as those of chaperones.`,
+    example: 'hollows resn HEM',
+    params: [{ name: 'selection' }],
+    async run({ engine, progress }, { selection = 'on' }) {
+      const view = await engine();
+      const hollows = selection.trim() || 'on';
+      if (hollows === 'off') return view.configure({ hollows: '' });
+      if (hollows !== 'on' && view.count(hollows) === 0) {
+        throw new CommandError(`Nothing matches “${hollows}”.`);
+      }
+      progress('Looking for hollows…');
+      await view.configure({ hollows });
+      const { volumes, drawn } = view.hollows();
+      if (!drawn) {
+        return 'Hollows can only be seen with Heme’s own renderer. Choose it under View options, Drawing.';
+      }
+      if (volumes.length > 0) return describeHollows(volumes);
+      await view.configure({ hollows: '' });
+      throw new CommandError(
+        hollows === 'on'
+          ? 'There are no hollows here that a few water molecules would fit into.'
+          : `There are no hollows near “${hollows}”.`,
+      );
+    },
+  },
+  lamp: {
+    name: 'lamp',
+    summary: `Let a ligand shine and light its pocket from within, while everything else gets darker. This needs Heme’s own renderer.
+  selection: the residues that shine. Without one, the largest ligands do. “lamp auto”, as at first, leaves out small ones and dims the rest less. “lamp off” puts them out.
+“set lamp_brightness” and “set lamp_color” change their light.`,
+    example: 'lamp resn HEM and chain A',
+    params: [{ name: 'selection' }],
+    async run({ engine }, { selection = 'on' }) {
+      const view = await engine();
+      const lamp = selection.trim() || 'on';
+      if (lamp === 'off') return view.configure({ lamp: '' });
+      const { count, most, light } = view.lamps(lamp);
+      if (count === 0) {
+        throw new CommandError(
+          lamp === 'on' || lamp === 'auto'
+            ? 'There is no ligand to see that could shine. Name something else, as in “lamp resi 57”.'
+            : `Nothing that can be seen matches “${lamp}”.`,
+        );
+      }
+      await view.configure({ lamp });
+      const lit = count === 1 ? 'One lamp is on' : `${count} lamps are on`;
+      return light
+        ? `${lit}${count === most ? ', as many as there can be' : ''}.`
+        : `${lit}, but their light can only be seen with Heme’s own renderer. Choose it under Drawing options.`;
+    },
+  },
   movie: {
     name: 'movie',
     summary: `Save a movie, as .mp4, .webm or .gif.
-  kind: turntable for once around, rock for from side to side, or scenes for from each stored scene to the next
+  kind: turntable for once around, rock for from side to side, scenes for from each stored scene to the next, or movement for what morph made, there and back
   seconds: how long it takes
   width, height: in pixels
   fps: how many pictures a second`,
@@ -279,6 +429,14 @@ ${LIGHTING_NAMES.map((name) => `  ${name}: ${LIGHTINGS[name].summary}`).join('\n
   },
 };
 
+function describeHollows(volumes: readonly number[]): string {
+  // Two digits are more than enough for something this rough.
+  const [largest] = volumes.map((volume) => Number(volume.toPrecision(2)).toLocaleString('en'));
+  return volumes.length === 1
+    ? `Filled one hollow of about ${largest} Å³.`
+    : `Filled ${volumes.length} hollows. The largest is about ${largest} Å³.`;
+}
+
 /** The legend of a figure that shows what the view does now. */
 export function writeCaption(view: Engine): string {
   const shown = view.objects().filter(({ enabled }) => enabled);
@@ -292,6 +450,8 @@ export function writeCaption(view: Engine): string {
     interactions: view.interactions(),
     densities: view.densities(),
     measurements: view.measurements(),
+    field: view.view().fieldLegend !== null,
+    hollows: view.view().hollowsLegend !== null,
   });
 }
 
@@ -327,6 +487,7 @@ function shotOf(
   if (!(seconds >= 0.5 && seconds <= MOST_SECONDS)) {
     throw new CommandError(`seconds goes from 0.5 to ${MOST_SECONDS}.`);
   }
+  if (kind === 'movement') return { kind, seconds };
   if (kind !== 'scenes') {
     return { kind, seconds, degrees: kind === 'turntable' ? 360 : ROCK_DEGREES };
   }

@@ -1,7 +1,7 @@
 import { createMemo, createSignal, For, Show } from 'solid-js';
 import { describeResidue, shortResidue } from '../../analysis/names';
 import { COARSE, FURTHEST } from '../../commands/density-commands';
-import type { DensitySummary, ResidueRef } from '../../engine';
+import type { DensityStyle, DensitySummary, ResidueRef } from '../../engine';
 import { toHex } from '../../engine/color';
 import { levelText, MAP_NAMES } from '../../engine/density';
 import { densityNotes, densitySupport, insideContour, levelNote } from '../../learn/density';
@@ -180,13 +180,14 @@ function Look(props: { densities: readonly DensitySummary[] }) {
   const near = () => props.densities.find(({ radius }) => radius !== null);
   const style = () => props.densities[0]!.style;
   const radius = () => moving() ?? near()?.radius ?? 0;
-  const apply = (change: { style?: 'mesh' | 'surface'; radius?: number }) => {
+  const apply = (change: { style?: DensityStyle; radius?: number }) => {
     setMoving(null);
     const args = {
       style: change.style ?? style(),
       ...(change.radius === undefined ? {} : { radius: String(change.radius) }),
     };
-    void app.do({ name: 'contour', args });
+    const command = { name: 'contour', args } as const;
+    void (args.style === 'mist' ? app.doInOurs(command) : app.do(command));
   };
   return (
     <section class="analysis-part" aria-label="How density is drawn">
@@ -195,6 +196,7 @@ function Look(props: { densities: readonly DensitySummary[] }) {
         options={[
           { value: 'mesh', label: 'Mesh' },
           { value: 'surface', label: 'Surface' },
+          { value: 'mist', label: 'Mist' },
         ]}
         value={style()}
         onChange={(next) => apply({ style: next })}

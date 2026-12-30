@@ -2,7 +2,7 @@ import { DownloadError } from '../data/download';
 import { FileError } from '../data/files';
 import { type CameraView, type Engine, EngineError, type Snapshot } from '../engine';
 import { MovieError } from '../media/encoder';
-import { SessionError } from '../session/format';
+import { PLAINLY, SessionError } from '../session/format';
 import { takeSession } from '../session/take';
 import { count } from '../util/text';
 import { formatCommand, parseCommand, readScript, type ScriptLine } from './parser';
@@ -96,8 +96,12 @@ export class CommandBus {
       commands: () => this.history,
       take: async () => {
         const recorded = this.recorded();
-        const camera = (await this.context.engine()).getView();
-        return takeSession(recorded, camera, this.context.files);
+        const engine = await this.context.engine();
+        const taken = takeSession(recorded, engine.getView(), this.context.files);
+        if (taken.commands.length === 0 || engine.lamps('').light) return taken;
+        // Mol* shows no lamps and no lens, so whoever opens this shouldn't get them unasked.
+        const plainly = PLAINLY.map((text) => ({ text }));
+        return { ...taken, commands: [...plainly, ...taken.commands] };
       },
       reset: () => this.reset(),
     };

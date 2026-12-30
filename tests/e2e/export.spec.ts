@@ -176,18 +176,23 @@ test('each look and light is drawn', async ({ app, page }) => {
   await app.open();
   await openPanel(page);
   await page.addStyleTag({ content: '.export-panel { opacity: 0; }' });
+  // On a busy computer, the look before can stay for most of a second.
+  const drawn = (picture: string) =>
+    expect(() => expect(app.canvas).toHaveScreenshot(picture, { timeout: 2000 })).toPass({
+      timeout: 15_000,
+    });
   for (const [i, name] of ['Outlined', 'Lines', 'Comic'].entries()) {
     await panel(page).getByRole('button', { name }).click();
     await expect(app.log).toContainText(`set ray_trace_mode, ${i + 1}`);
     await app.idle();
-    await expect(app.canvas).toHaveScreenshot(`look-${name.toLowerCase()}.png`);
+    await drawn(`look-${name.toLowerCase()}.png`);
   }
   await panel(page).getByRole('button', { name: 'Normal' }).click();
   await panel(page).getByRole('checkbox', { name: 'Soft shadows' }).check();
   await panel(page).getByRole('button', { name: 'Glossy' }).click();
   await expect(app.log).toContainText('lighting glossy');
   await app.idle();
-  await expect(app.canvas).toHaveScreenshot('look-shadows-glossy.png');
+  await drawn('look-shadows-glossy.png');
 });
 
 test('movies are saved, and can be stopped', async ({ app, page }) => {
@@ -249,7 +254,7 @@ test('a session file brings everything back, and undo what was there', async ({ 
 test('sessions of the first version still open', async ({ app, page }) => {
   await page.goto('/');
   await drop(page, 'old.heme', await fixture('session-v1.heme'));
-  await expect(app.log).toContainText('Opened old.heme, from 7 commands.');
+  await expect(app.log).toContainText('Opened old.heme, from 9 commands.');
   await expect(strip(page).getByRole('listitem')).toHaveCount(3);
 });
 
@@ -282,6 +287,8 @@ test('files from the computer go into sessions, but not into links', async ({ ap
   await app.idle();
   await app.run('color red; share');
   await expect(app.log).toContainText('A link can’t hold files from your computer');
+  // It is kept 100 ms after a command, which our own renderer can be quicker than.
+  await page.waitForTimeout(300);
   await page.reload();
   await expect(app.status).toContainText('327 atoms');
   await expect(app.log).toContainText('Opened my_own');

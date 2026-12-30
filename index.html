@@ -7,6 +7,74 @@
     <meta name="color-scheme" content="dark" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <title>Heme</title>
+    <script>
+      // Right after an update a host can lack a file for a while, and browsers keep its wrong
+      // answer. If Heme can’t start because of that, wait for the file, then start again. What
+      // loads later is up to src/files.ts.
+      {
+        const missing = new Set();
+        const started = () => document.getElementById('root')?.dataset.started;
+        const say = (text) => {
+          const root = document.getElementById('root');
+          if (root && !started()) root.textContent = text;
+        };
+        const isThere = async (url) => {
+          try {
+            const answer = await fetch(url, { cache: 'no-cache' });
+            await answer.arrayBuffer();
+            return answer.ok && !answer.headers.get('content-type')?.startsWith('text/html');
+          } catch {
+            return false;
+          }
+        };
+        const countStart = () => {
+          try {
+            const starts = Number(sessionStorage.getItem('heme.starts') ?? 0) + 1;
+            sessionStorage.setItem('heme.starts', String(starts));
+            return starts;
+          } catch {
+            return Infinity;
+          }
+        };
+        const miss = (url) => {
+          missing.add(url);
+          if (missing.size === 1) void wait();
+        };
+        const wait = async () => {
+          for (let i = 0; i < 45; i++) {
+            await new Promise((resolve) => setTimeout(resolve, i < 5 ? 1000 : 4000));
+            say('Waiting for a part of Heme…');
+            const there = await Promise.all([...missing].map(isThere));
+            if (!there.every(Boolean)) continue;
+            // If it is there and still doesn’t work, starting over and over won’t help.
+            if (countStart() > 5) break;
+            return location.reload();
+          }
+          say('Heme didn’t load. Check your connection, then reload the page.');
+        };
+        window.addEventListener(
+          'error',
+          ({ target }) => {
+            const url = target.src || target.href;
+            if (!/\.(js|css)$/.test(url) || (started() && url.endsWith('.js'))) return;
+            miss(url);
+          },
+          true,
+        );
+        window.addEventListener('load', () => {
+          // A stylesheet of the wrong kind is ignored without an error.
+          for (const { sheet, href } of document.querySelectorAll('link[rel=stylesheet]')) {
+            if (!sheet?.cssRules.length) miss(href);
+          }
+          if (missing.size > 0) return;
+          try {
+            sessionStorage.removeItem('heme.starts');
+          } catch {
+            // Storage is off, so nothing was counted.
+          }
+        });
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

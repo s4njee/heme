@@ -59,6 +59,7 @@ Arguments in square brackets can be left out. See [selections.md](selections.md)
 | `align mobile, target, [cutoff], [cycles]` | Lays one object over another by sequence |
 | `super mobile, target` | The same by shape, for proteins whose sequences differ |
 | `pair_fit mobile, target, [more]` | Fits the atoms you name on others, in the order of the file: `pair_fit a and resi 5+9+12 and name CA, b and resi 7+11+14 and name CA`. More pairs of selections can follow. |
+| `morph name, start, end, [states]` | Makes an object that moves from one shape of a molecule to another, as in `morph breathing, 4hhb, 2dn1`. Chains are paired by sequence and by where they are, and bonds keep their lengths. The shapes in between are calculated: nobody has measured them. If one entry lists only part of the molecule, its assembly is used. What only one of the two has comes or goes on the way if it is bound to something that both have, as oxygen is to the hemes here. It fades in and out where it is bound: that doesn’t show how it gets there. Water and the rest stay out. PyMOL’s `morph` takes other things. |
 | `intra_fit selection, [state]` | Lays all states of an object over one of them, by the atoms you name |
 | `rmsf [selection]` | How far each residue strays from its mean place over the states. Only in Heme. |
 | `rms mobile, target`, `rms_cur …` | How well atoms fit, at best and where they are |
@@ -118,7 +119,7 @@ The areas of the Ramachandran plot come from a model of a residue with hard atom
 |---|---|
 | `density [selection], [level], [radius], [style], [name]` | Downloads what a PDB entry was built from, and draws it around a selection. For a crystal that is 2Fo–Fc in blue as `density`, at 1σ unless you say otherwise, and Fo–Fc at ±3σ in green and red as `density_diff`. For cryo-EM it is the EMDB map, at the level its authors recommend. |
 | `isolevel name, level` | Moves the contour of a map: in σ for crystals, in the map's own units for cryo-EM |
-| `contour style, [radius], [name]` | `mesh` or `surface`, and how far from the atoms, up to 5 Å |
+| `contour style, [radius], [name]` | `mesh`, `surface` or `mist`, and how far from the atoms, up to 5 Å. Mist glows, more brightly where the density is higher, and fades out at the level instead of ending there. It needs Heme’s own renderer, which the switch in the panel, and links and sessions with mist, use by themselves. Mol* draws a mesh or surface instead. |
 
 Only entries of the PDB have maps, and only those whose measurements were deposited, which became a rule in 2008. A cryo-EM map without a selection is shown as a whole, at less detail.
 
@@ -164,7 +165,12 @@ A tour of your own is made of scenes: store one with `scene 001, store`, then `n
 | `ray [width], [height]`, `draw …` | The size of the next `png`, with or without shadows |
 | `copy_image [width], [height], [background]` | Copies a picture instead. Only in Heme. |
 | `lighting name` | `matte`, `glossy` or `flat`. Only in Heme. |
-| `movie filename, [kind], [seconds], [width], [height], [fps]` | Saves a `.mp4`, `.webm` or `.gif`: `turntable`, `rock`, or `scenes` for from each scene to the next. Only in Heme. |
+| `look name` | Gives the whole picture a look, with a background that goes with it: `neon`, `painting` or `glass`. `look off` ends it. In `glass`, cartoons and surfaces are made of glass and everything else stays solid. It needs Heme’s own renderer, which the Look button, and links and sessions with a look, use by themselves. Only in Heme. |
+| `lens [selection]` | Blurs what is in front of and behind one distance, like a camera close to something small. What you name stays sharp; without a name, that is the middle of a close-up, or the front of a whole molecule. `lens auto` is how Heme starts: it looks at the ligand that shines in front, and blurs whole molecules less. `lens off` ends it. Labels are never blurred. It needs Heme’s own renderer, which the switch, and links and sessions with a lens, use by themselves. Only in Heme. |
+| `field [selection]` | Draws the electric field as glowing lines from positive charges to negative ones, with sparks that show which way it points. The lines are spread evenly to be seen: brighter ones are where the field is stronger. What you name limits them to those that begin or end near it. `field off` ends it. It is a rough estimate, from the same charged groups as `color by electrostatic`. While `morph` moves something, there are no lines. It needs Heme’s own renderer, which the switch, and links and sessions with a field, use by themselves. Only in Heme. |
+| `hollows [selection]` | Fills channels, pockets and closed cavities with glowing mist, coloured by how wide they are. What you name limits it to those near it. `hollows off` empties them. Ligands and water don’t count as walls, so they are in the mist. It says about how large the largest is. That is rough, as nothing says exactly where a pocket ends. While `morph` moves something, there is no mist. It needs Heme’s own renderer, which the switch, and links and sessions with hollows, use by themselves. Only in Heme. |
+| `lamp [selection]` | Lets the largest ligands shine, or up to eight residues that you name, and light what is around them. `lamp auto` is how Heme starts: ligands with fewer than nine atoms stay dark, and everything else is dimmed less. `lamp off` ends it. It needs Heme’s own renderer: with Mol\*’s they only shine. Links with a lamp open in ours, whatever the setting is. Only in Heme. |
+| `movie filename, [kind], [seconds], [width], [height], [fps]` | Saves a `.mp4`, `.webm` or `.gif`: `turntable`, `rock`, `scenes` for from each scene to the next, or `movement` for what `morph` made, there and back. Only in Heme. |
 | `caption` | Writes a legend for a figure of what is shown. Only in Heme. |
 | `cite [object]` | What to cite: the article, the PDB entry and the viewer. Only in Heme. |
 | `share` | Copies a link that opens the view. Only in Heme. |
@@ -220,11 +226,18 @@ The last 50 commands can be taken back, even `delete` and `remove`. Turning and 
 | `label_bg_color` | a colour, none | A box behind the letters |
 | `label_placement_offset` | `[x, y, z]` in Å | Needs a selection or the name of a measurement. Dragging a label sets it. |
 | `dash_color`, `dash_length`, `dash_radius` | a colour, Å | Of measurements |
-| `state`, `all_states`, `movie_fps` | a number, on or off | |
+| `state`, `all_states`, `movie_fps` | a number, on or off | With Heme’s own renderer, what `morph` made can stay between two states, as at `4.5`. |
+| `moving` | on, off | Has what `morph` made go there and back. `mplay` and `mstop` do too, but links and sessions don’t keep those. It needs Heme’s own renderer, which links with a movement use by themselves. Only in Heme |
+| `move_seconds` | 0.5 to 60 | How long a movement takes one way. Usually 4. Only in Heme |
 | `assembly` | a number, off | Only in Heme. Its copies are `copy 1`, `copy 2` and so on in selections, and `color by copy` tells them apart. |
 | `orthoscopic`, `field_of_view` | on or off, 15 to 90 | |
 | `depth_cue` | on, off | |
 | `bg_rgb` | a colour | |
+| `field_speed` | 0 to 3 | How fast the sparks of `field` go. Usually 1; 0 stops them, as they are from the start if your computer is set to reduce motion. Only in Heme |
+| `hollow_width` | 8 to 100 | How far apart the walls of what `hollows` fills may be, in ångströms. Usually 28; the chambers of GroEL (1AON) need 80. Only in Heme |
+| `lens_blur` | 0 to 3 | How much `lens` blurs. Usually 1. Only in Heme |
+| `lamp_brightness` | 0 to 3 | Usually 1. Only in Heme |
+| `lamp_color` | a colour | The colour of the light from `lamp`. Only in Heme |
 | `ray_shadows` | on, off | Shows at once, not only in pictures |
 | `ray_trace_mode` | 0 to 3 | Normal, with a black outline, only lines, or like a comic. Shows at once. |
 | `ambient_occlusion_mode` | on, off | Darkens corners and pockets |

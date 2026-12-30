@@ -11,10 +11,14 @@ export function ColorLegend() {
   const legends = () => {
     const lines = interactionLegend(app.interactions());
     const maps = densityLegend(app.densities());
+    const field = app.view()?.fieldLegend;
+    const hollows = app.view()?.hollowsLegend;
     return distinctLegends([
       ...app.objects().flatMap((object) => (object.enabled ? object.legends : [])),
       ...(lines ? [lines] : []),
       ...(maps ? [maps] : []),
+      ...(field ? [field] : []),
+      ...(hollows ? [hollows] : []),
     ]);
   };
   return (

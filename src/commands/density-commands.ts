@@ -1,5 +1,5 @@
 import { type Box, fetchMap, findMap } from '../data/density';
-import { DENSITY_STYLES, type DensitySummary, type Engine } from '../engine';
+import { DENSITY_STYLES, type DensityStyle, type DensitySummary, type Engine } from '../engine';
 import { levelText, MAP_NAMES } from '../engine/density';
 import { densitySupport, insideContour } from '../learn/density';
 import { objectName } from '../selection/names';
@@ -24,6 +24,14 @@ function parseRadius(text: string): number {
 
 const parseStyle = (text: string) => parseChoice(text, DENSITY_STYLES, 'way to draw density');
 
+const STYLES = 'mesh, surface or mist, which glows and needs Heme’s own renderer';
+
+/** Said where mist was asked for and Mol* draws something else instead. */
+const noMist = (view: Engine, style: DensityStyle | undefined) =>
+  style === 'mist' && !view.lamps('').light
+    ? 'Mist can only be seen with Heme’s own renderer. Choose it under View options, Drawing.'
+    : undefined;
+
 const name = { name: 'name', kind: 'density' } as const;
 
 export const DENSITY_COMMANDS: Pick<Registry, DensityCommand> = {
@@ -33,7 +41,7 @@ export const DENSITY_COMMANDS: Pick<Registry, DensityCommand> = {
   selection: of one object. Of a cryo-EM entry, the whole map is shown if left out
   level: in σ for a crystal, usually 1, or in the units of a cryo-EM map
   radius: how far from the atoms to draw it, up to ${FURTHEST} Å
-  style: ${DENSITY_STYLES.join(' or ')}`,
+  style: ${STYLES}`,
     example: 'density resn HEM, 1.5, 2',
     params: [
       { name: 'selection' },
@@ -70,7 +78,7 @@ export const DENSITY_COMMANDS: Pick<Registry, DensityCommand> = {
       });
       // A whole map can reach far beyond the part of it that the file lists.
       if (radius === undefined && all) view.zoom('');
-      return describe(view, shown);
+      return [describe(view, shown), noMist(view, style)].filter(Boolean).join('\n');
     },
   },
   isolevel: {
@@ -94,7 +102,7 @@ export const DENSITY_COMMANDS: Pick<Registry, DensityCommand> = {
   contour: {
     name: 'contour',
     summary: `Change how density maps are drawn.
-  style: ${DENSITY_STYLES.join(' or ')}
+  style: ${STYLES}
   radius: how far from the atoms, up to ${FURTHEST} Å
   name: which map, or all of them if left out`,
     example: 'contour surface, 3',
@@ -103,7 +111,9 @@ export const DENSITY_COMMANDS: Pick<Registry, DensityCommand> = {
       const style = parseStyle(args.style);
       const radius = args.radius === undefined ? undefined : parseRadius(args.radius);
       const change = { style, ...(radius === undefined ? {} : { radius }) };
-      await (await engine()).changeDensity(change, args.name?.trim() || undefined);
+      const view = await engine();
+      await view.changeDensity(change, args.name?.trim() || undefined);
+      return noMist(view, style);
     },
   },
 };
